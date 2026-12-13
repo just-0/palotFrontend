@@ -59,33 +59,319 @@
 }
 
 /* Estilos para el deslizador tipo "slide to unlock" */
-.slide-container {
+.slide-track {
   user-select: none;
   -webkit-user-select: none;
-  -moz-user-select: none;
-  -ms-user-select: none;
-  border: 2px solid #e5e7eb;
 }
 
-.slide-button {
-  transition: transform 0.2s ease-out, box-shadow 0.2s ease-out;
-  border: 2px solid #f3f4f6;
+/* While dragging, the knob and fill follow the pointer with no easing.
+   `is-resting` (not dragging) eases them back to the start. */
+.slide-fill {
+  transition: opacity 0.2s ease;
 }
 
-.slide-button:hover {
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+.slide-fill.is-resting {
+  transition: width 0.3s ease, opacity 0.2s ease;
 }
 
-.slide-button:active {
-  transform: scale(0.98);
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-}
-
-.slide-button.cursor-grabbing {
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+.slide-knob.is-resting {
+  transition: transform 0.3s ease;
 }
 
 /* Animación para el ícono */
 .rotate-12 {
   transform: rotate(12deg);
+}
+/* ------------------------------------------------------------------
+   Cashier screen pieces.
+
+   Colours come from the Tailwind theme, where `blue` is the brand teal.
+   They are set here rather than with bg-blue-* / dark:* utilities because
+   the global dark-mode overrides in styles.css repaint those utilities with
+   hard-coded default-blue hex values; these classes are out of their reach,
+   so each one states its own light and dark colours.
+   ------------------------------------------------------------------ */
+
+/* Header tabs */
+.playa-tab {
+  @apply inline-flex flex-1 items-center justify-center gap-2 whitespace-nowrap px-2 text-sm font-medium transition-colors;
+  min-height: 44px;
+  border-bottom: 3px solid transparent;
+  color: theme('colors.gray.500');
+}
+
+@media (min-width: 640px) {
+  .playa-tab {
+    @apply flex-none px-4 text-base;
+    min-height: 48px;
+  }
+}
+
+.playa-tab:hover {
+  color: theme('colors.gray.800');
+  border-bottom-color: theme('colors.gray.300');
+}
+
+.playa-tab.is-active {
+  color: theme('colors.blue.700');
+  border-bottom-color: theme('colors.blue.600');
+}
+
+:host-context(.dark) .playa-tab {
+  color: theme('colors.slate.400');
+}
+
+:host-context(.dark) .playa-tab:hover {
+  color: theme('colors.slate.100');
+  border-bottom-color: theme('colors.slate.500');
+}
+
+:host-context(.dark) .playa-tab.is-active {
+  color: theme('colors.blue.300');
+  border-bottom-color: theme('colors.blue.400');
+}
+
+/* Auto / Moto: two tones of the brand hue */
+.btn-vehicle {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 text-lg font-semibold text-white transition-colors;
+  min-height: 52px;
+}
+
+.btn-vehicle-auto {
+  background-color: theme('colors.blue.600');
+}
+
+.btn-vehicle-auto:hover {
+  background-color: theme('colors.blue.700');
+}
+
+.btn-vehicle-moto {
+  background-color: theme('colors.blue.800');
+}
+
+.btn-vehicle-moto:hover {
+  background-color: theme('colors.blue.900');
+}
+
+:host-context(.dark) .btn-vehicle-auto {
+  background-color: theme('colors.blue.500');
+}
+
+:host-context(.dark) .btn-vehicle-auto:hover {
+  background-color: theme('colors.blue.400');
+}
+
+:host-context(.dark) .btn-vehicle-moto {
+  background-color: theme('colors.blue.700');
+}
+
+:host-context(.dark) .btn-vehicle-moto:hover {
+  background-color: theme('colors.blue.600');
+}
+
+/* Row actions: always icon plus label, never smaller than a 44px target */
+.btn-row {
+  @apply inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg px-3 text-sm font-semibold transition-colors;
+  min-height: 44px;
+  border: 1px solid transparent;
+}
+
+.btn-row-primary {
+  background-color: theme('colors.blue.600');
+  color: #fff;
+}
+
+.btn-row-primary:hover {
+  background-color: theme('colors.blue.700');
+}
+
+.btn-row-pay {
+  background-color: theme('colors.green.700');
+  color: #fff;
+}
+
+.btn-row-pay:hover {
+  background-color: theme('colors.green.800');
+}
+
+.btn-row-quiet {
+  background-color: #fff;
+  border-color: theme('colors.gray.300');
+  color: theme('colors.gray.700');
+}
+
+.btn-row-quiet:hover {
+  background-color: theme('colors.gray.100');
+}
+
+:host-context(.dark) .btn-row-primary:hover {
+  background-color: theme('colors.blue.500');
+}
+
+:host-context(.dark) .btn-row-pay:hover {
+  background-color: theme('colors.green.600');
+}
+
+:host-context(.dark) .btn-row-quiet {
+  background-color: transparent;
+  border-color: theme('colors.slate.500');
+  color: theme('colors.slate.100');
+}
+
+:host-context(.dark) .btn-row-quiet:hover {
+  background-color: theme('colors.slate.600');
+}
+
+/* Card actions (phones): two per row; a lone action takes the full width */
+.card-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.card-actions > :only-child {
+  grid-column: 1 / -1;
+}
+
+/* A card with nothing to do shows no action area (the table keeps its
+   "Sin acciones" text so the cell is not left blank). */
+.card-actions:not(:has(button)) {
+  display: none;
+}
+
+/* Table cells */
+.vehicle-th {
+  @apply whitespace-nowrap px-2 py-3 text-left text-sm font-semibold text-gray-700 lg:px-4;
+}
+
+.vehicle-td {
+  @apply px-2 py-3 align-middle text-base lg:px-4;
+}
+
+/* The global dark overrides only reach utility classes written in the
+   template, so the header text sets its own dark colour. */
+:host-context(.dark) .vehicle-th {
+  color: theme('colors.slate.200');
+}
+
+/* Plate and its recognition badges share one line. Two exceptions, both for
+   camera rows only: a card with a long plate, and the tablet table (below
+   `lg`), where the badges drop under the plate so the row actions keep
+   enough width to sit side by side. */
+.plate-line {
+  @apply flex flex-wrap items-center gap-x-2 gap-y-1;
+}
+
+@media (min-width: 1024px) {
+  .vehicle-td .plate-line {
+    flex-wrap: nowrap;
+  }
+}
+
+/* Tablet table: the plate column takes only the width of the plate itself. */
+@media (max-width: 1023px) {
+  .vehicle-td-plate {
+    width: 1px;
+  }
+}
+
+.plate {
+  @apply whitespace-nowrap text-lg font-bold tabular-nums tracking-wide;
+  color: theme('colors.blue.700');
+}
+
+:host-context(.dark) .plate {
+  color: theme('colors.blue.300');
+}
+
+/* Amounts */
+.amount {
+  @apply whitespace-nowrap text-base tabular-nums;
+}
+
+.amount-paid {
+  @apply font-bold;
+  color: theme('colors.green.700');
+}
+
+.amount-estimate {
+  @apply font-medium;
+  color: theme('colors.gray.600');
+}
+
+:host-context(.dark) .amount-paid {
+  color: theme('colors.green.400');
+}
+
+:host-context(.dark) .amount-estimate {
+  color: theme('colors.slate.300');
+}
+
+/* Pills: status and recognition badges (text only) */
+.pill {
+  @apply inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium;
+}
+
+.pill-status {
+  @apply px-3 py-1 text-sm;
+}
+
+.pill-neutral {
+  background-color: theme('colors.gray.200');
+  color: theme('colors.gray.800');
+}
+
+.pill-pending {
+  background-color: theme('colors.red.100');
+  color: theme('colors.red.800');
+}
+
+.pill-paid {
+  background-color: theme('colors.blue.100');
+  color: theme('colors.blue.800');
+}
+
+.pill-ai {
+  background-color: theme('colors.purple.100');
+  color: theme('colors.purple.800');
+}
+
+.pill-warn {
+  background-color: theme('colors.yellow.100');
+  color: theme('colors.yellow.800');
+}
+
+.pill-ok {
+  background-color: theme('colors.green.100');
+  color: theme('colors.green.800');
+}
+
+:host-context(.dark) .pill-neutral {
+  background-color: theme('colors.slate.600');
+  color: theme('colors.slate.100');
+}
+
+:host-context(.dark) .pill-pending {
+  background-color: theme('colors.red.900');
+  color: theme('colors.red.200');
+}
+
+:host-context(.dark) .pill-paid {
+  background-color: theme('colors.blue.800');
+  color: theme('colors.blue.100');
+}
+
+:host-context(.dark) .pill-ai {
+  background-color: theme('colors.purple.800');
+  color: theme('colors.purple.100');
+}
+
+:host-context(.dark) .pill-warn {
+  background-color: theme('colors.yellow.900');
+  color: theme('colors.yellow.200');
+}
+
+:host-context(.dark) .pill-ok {
+  background-color: theme('colors.green.900');
+  color: theme('colors.green.200');
 }

@@ -8,6 +8,7 @@ export interface Auto {
     image?: string;        // Almacena la URL de la imagen
     total_pagar?: string;  // Total a pagar calculado
     ticket_id?: number;    // ID del ticket generado
+    horas_cobradas?: number; // Horas cobradas por el servidor (solo tras el pago)
   }
 export interface Moto {
     id_moto: number;
@@ -19,4 +20,5 @@ export interface Moto {
     image?: string;        // Almacena la URL de la imagen
     total_pagar?: string;  // Total a pagar calculado
     ticket_id?: number;    // ID del ticket generado
+    horas_cobradas?: number; // Horas cobradas por el servidor (solo tras el pago)
   }

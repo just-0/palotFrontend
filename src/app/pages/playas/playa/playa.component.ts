@@ -1,23 +1,34 @@
-import { Component, OnDestroy, OnInit } from '@angular/core';
+import { Component, NgZone, OnDestroy, OnInit } from '@angular/core';
 import { CurrentPlayaService } from '../../../services/current-playa.service';
 import {
   WebSocketService,
   VehicleDetectedEvent,
 } from '../../../services/websocket.service';
 import { Router } from '@angular/router';
-import { interval } from 'rxjs';
+import { forkJoin, interval, of } from 'rxjs';
 import { Subscription } from 'rxjs';
+import { catchError } from 'rxjs/operators';
 import { HttpClient } from '@angular/common/http';
 import { environment } from '../../../../environments/environment';
 import { LoginService } from '../../../services/login.service';
 import { DatePipe } from '@angular/common';
 import { jsPDFclient } from './utils/jsTicketPDF';
 import { Auto, Moto } from '../../../services/auto.model';
+import { computeFare } from './utils/fare';
 
 interface Tab {
   name: string;
-  icon: string;
+  /** `d` attribute of the tab icon (24x24 outline path). */
+  iconPath: string;
   badge?: number;
+}
+
+/** What a row shows about a vehicle's stay; cached per vehicle (see stayOf). */
+interface StayView {
+  /** Entry date as dd/MM when the vehicle did not enter today, else ''. */
+  day: string;
+  /** Estimated amount so far; null once paid (the server's total is shown). */
+  estimate: string | null;
 }
 
 interface Notification {
@@ -40,7 +51,8 @@ export class PlayaComponent implements OnInit, OnDestroy {
     private router: Router,
     private http: HttpClient,
     private loginService: LoginService,
-    private datePipe: DatePipe
+    private datePipe: DatePipe,
+    private ngZone: NgZone
   ) {
     this.pdfClient = new jsPDFclient(this.datePipe);
   }
@@ -48,6 +60,7 @@ export class PlayaComponent implements OnInit, OnDestroy {
   Playa: any = null;
   public fechaHora: Date = new Date();
   private subscription: Subscription = new Subscription();
+  private vehicleLoadSubscription?: Subscription;
   activeTab: number = 0;
   currentUser: any = null;
 
@@ -57,6 +70,7 @@ export class PlayaComponent implements OnInit, OnDestroy {
   isSliding = false;
   isCerrandoPlaya = false;
   private maxTravel = 0; // recorrido útil del slider, medido en runtime
+  private slideStartX = 0;
 
   // PDF Client y Placa Manual
   pdfClient: jsPDFclient;
@@ -68,28 +82,49 @@ export class PlayaComponent implements OnInit, OnDestroy {
   filtroRegistroDiario: string = '';
   plateImageBaseUrl = environment.plateImageBaseUrl;
 
+  // Below Tailwind's `md` breakpoint the vehicle list is rendered as stacked
+  // cards instead of a table. Only one of the two is ever in the DOM.
+  isCompact = false;
+  private compactQuery = window.matchMedia('(max-width: 767px)');
+  private onCompactChange = (event: MediaQueryListEvent) => {
+    this.ngZone.run(() => (this.isCompact = event.matches));
+  };
+
+  // Clock used for the estimates of unpaid vehicles. It advances once a
+  // minute, so the per-second header clock never changes a row's content.
+  private estimateNow = Date.now();
+  private stayCache = new WeakMap<
+    object,
+    { at: number; state: number; view: StayView }
+  >();
+
   // Sistema de notificaciones mejorado
   notifications: Notification[] = [];
   private notificationIdCounter = 0;
 
   tabs: Tab[] = [
     {
-      name: 'Lector de Placas',
-      icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>`,
+      name: 'Lector de placas',
+      iconPath: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z',
     },
     {
-      name: 'Registro Diario',
-      icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path>`,
+      name: 'Registro diario',
+      iconPath:
+        'M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2',
     },
     {
       name: 'Boletas',
-      icon: `<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>`,
+      iconPath:
+        'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z',
     },
   ];
 
   ngOnInit(): void {
     this.Playa = this.currentPlayaService.getCurrentPlaya();
     this.currentUser = this.loginService.getCurrentUser();
+
+    this.isCompact = this.compactQuery.matches;
+    this.compactQuery.addEventListener('change', this.onCompactChange);
 
     if (!this.Playa || this.Playa === null) {
       setTimeout(() => {
@@ -105,6 +140,13 @@ export class PlayaComponent implements OnInit, OnDestroy {
       })
     );
 
+    // Estimated amounts move forward once a minute.
+    this.subscription.add(
+      interval(60_000).subscribe(() => {
+        this.estimateNow = Date.now();
+      })
+    );
+
     // Cargar datos iniciales de vehículos (sin polling)
     this.loadVehicleData();
 
@@ -114,6 +156,8 @@ export class PlayaComponent implements OnInit, OnDestroy {
 
   ngOnDestroy() {
     this.subscription.unsubscribe();
+    this.vehicleLoadSubscription?.unsubscribe();
+    this.compactQuery.removeEventListener('change', this.onCompactChange);
 
     // Desconectar WebSocket al salir del componente
     this.webSocketService.leavePlayaRoom();
@@ -144,65 +188,52 @@ export class PlayaComponent implements OnInit, OnDestroy {
     return Math.round((this.slidePosition / this.maxTravel) * 100);
   }
 
-  // Deslizador "slide to unlock". Mide el recorrido real del track para
-  // funcionar con cualquier ancho, y confirma solo al llegar al final.
-  startSlide(event: MouseEvent | TouchEvent) {
+  // Slide to confirm: measures the track at drag start so it works at any
+  // width, and confirms only when the knob reaches the end.
+  // Pointer capture keeps the drag alive when the pointer leaves the knob,
+  // so mouse and touch share one code path with no document listeners.
+  startSlide(event: PointerEvent) {
     if (this.isCerrandoPlaya) return;
     event.preventDefault();
 
-    // El track es el padre del botón. Recorrido = ancho - botón(48) - insets(8).
-    const handle = event.currentTarget as HTMLElement;
-    const track = handle.parentElement;
-    this.maxTravel = track ? Math.max(track.clientWidth - 48 - 8, 0) : 0;
+    // Travel = track width minus the knob and its 4px inset on each side.
+    const knob = event.currentTarget as HTMLElement;
+    const track = knob.parentElement;
+    this.maxTravel = track
+      ? Math.max(track.clientWidth - knob.offsetWidth - 8, 0)
+      : 0;
 
+    knob.setPointerCapture(event.pointerId);
+    this.slideStartX = event.clientX;
     this.isSliding = true;
-    const startX =
-      event instanceof MouseEvent ? event.clientX : event.touches[0].clientX;
-    const startPosition = this.slidePosition;
-
-    const handleMove = (moveEvent: MouseEvent | TouchEvent) => {
-      if (!this.isSliding) return;
-      if (moveEvent.cancelable) moveEvent.preventDefault();
-
-      const currentX =
-        moveEvent instanceof MouseEvent
-          ? moveEvent.clientX
-          : moveEvent.touches[0].clientX;
-      const deltaX = currentX - startX;
-      this.slidePosition = Math.min(
-        Math.max(startPosition + deltaX, 0),
-        this.maxTravel
-      );
-
-      // Confirmar al llegar (con pequeño margen de tolerancia).
-      if (this.slidePosition >= this.maxTravel - 2) {
-        this.slidePosition = this.maxTravel;
-        this.finishSlide(handleMove, handleEnd);
-        this.cerrarPlaya();
-      }
-    };
-
-    const handleEnd = () => {
-      this.finishSlide(handleMove, handleEnd);
-      // Si no llegó al final, vuelve suave a 0 (transición CSS).
-      if (!this.isCerrandoPlaya) this.slidePosition = 0;
-    };
-
-    document.addEventListener('mousemove', handleMove);
-    document.addEventListener('mouseup', handleEnd);
-    document.addEventListener('touchmove', handleMove, { passive: false });
-    document.addEventListener('touchend', handleEnd);
   }
 
-  private finishSlide(
-    handleMove: (e: MouseEvent | TouchEvent) => void,
-    handleEnd: () => void
-  ) {
+  moveSlide(event: PointerEvent) {
+    if (!this.isSliding) return;
+
+    this.slidePosition = Math.min(
+      Math.max(event.clientX - this.slideStartX, 0),
+      this.maxTravel
+    );
+
+    // Reaching the end confirms; the knob stays there while the playa closes.
+    if (this.maxTravel > 0 && this.slidePosition >= this.maxTravel - 2) {
+      this.slidePosition = this.maxTravel;
+      this.isSliding = false;
+      this.cerrarPlaya();
+    }
+  }
+
+  // Released before the end: the knob eases back to the start.
+  endSlide() {
+    if (!this.isSliding) return;
     this.isSliding = false;
-    document.removeEventListener('mousemove', handleMove);
-    document.removeEventListener('mouseup', handleEnd);
-    document.removeEventListener('touchmove', handleMove);
-    document.removeEventListener('touchend', handleEnd);
+    this.slidePosition = 0;
+  }
+
+  // The hint fades out over the first half of the travel.
+  getSlideLabelOpacity(): number {
+    return Math.max(1 - this.getSlidePercentage() / 50, 0);
   }
 
   cerrarPlaya() {
@@ -372,7 +403,13 @@ export class PlayaComponent implements OnInit, OnDestroy {
           );
         },
         error: (error: any) => {
-          this.showNotification('Error al crear el registro del auto', 'error');
+          this.showNotification(
+            this.manualEntryErrorMessage(
+              error,
+              'Error al crear el registro del auto'
+            ),
+            'error'
+          );
         },
       });
   }
@@ -407,34 +444,94 @@ export class PlayaComponent implements OnInit, OnDestroy {
         },
         error: (error: any) => {
           this.showNotification(
-            'Error al crear el registro de la moto',
+            this.manualEntryErrorMessage(
+              error,
+              'Error al crear el registro de la moto'
+            ),
             'error'
           );
         },
       });
   }
 
+  // The server refuses a manual entry while the playa is closed (409) and
+  // explains why in Spanish; show that reason instead of the generic text.
+  private manualEntryErrorMessage(error: any, fallback: string): string {
+    return error?.status === 409 && error.error?.message
+      ? error.error.message
+      : fallback;
+  }
+
   // Métodos para cargar y gestionar datos de vehículos
   loadVehicleData() {
-    // Cargar autos
-    this.currentPlayaService.getPlacas().subscribe({
-      next: (data: Auto[]) => {
-        this.placas = data;
-      },
-      error: (error: any) => {
-        // Error silencioso para no saturar logs
-      },
+    // Autos and motos are requested in parallel but applied together, so the
+    // result does not depend on which response arrives first. A failed request
+    // contributes an empty list (silent, to avoid flooding logs).
+    this.vehicleLoadSubscription?.unsubscribe();
+    this.vehicleLoadSubscription = forkJoin({
+      autos: this.currentPlayaService
+        .getPlacas()
+        .pipe(catchError(() => of([] as Auto[]))),
+      motos: this.currentPlayaService
+        .getPlacasMotos()
+        .pipe(catchError(() => of([] as any[]))),
+    }).subscribe(({ autos, motos }) => {
+      this.placas = [...autos, ...motos];
+      this.estimateNow = Date.now();
     });
+  }
 
-    // Cargar motos
-    this.currentPlayaService.getPlacasMotos().subscribe({
-      next: (data: any[]) => {
-        this.placas = this.placas.concat(data);
-      },
-      error: (error: any) => {
-        // Error silencioso para no saturar logs
-      },
-    });
+  // Keeps each row's DOM when the list is reloaded or re-sorted.
+  trackVehicle(_index: number, item: any): string {
+    return item.id_moto ? `moto-${item.id_moto}` : `auto-${item.id_auto}`;
+  }
+
+  /**
+   * Entry day and, for unpaid vehicles, the amount owed so far.
+   *
+   * The estimate applies the server's own rule (see utils/fare.ts) with this
+   * playa's rate for the vehicle type and its tolerance. It is display only:
+   * the server recomputes the amount when the payment is processed.
+   *
+   * Results are cached per vehicle until the minute clock advances or the
+   * vehicle changes state, so change detection does not redo the maths.
+   */
+  stayOf(item: any): StayView {
+    const cached = this.stayCache.get(item);
+    if (
+      cached &&
+      cached.at === this.estimateNow &&
+      cached.state === item.state
+    ) {
+      return cached.view;
+    }
+
+    const entrada = new Date(item.hora_entrada).getTime();
+    const paid = item.state === 2;
+    // A vehicle registered after the last tick has entered "after now".
+    const until = Math.max(this.estimateNow, entrada);
+
+    const tarifa = item.id_moto ? this.Playa?.tarifaMoto : this.Playa?.tarifaAuto;
+    const enteredToday =
+      new Date(entrada).toDateString() ===
+      new Date(this.estimateNow).toDateString();
+
+    const view: StayView = {
+      day: enteredToday
+        ? ''
+        : this.datePipe.transform(item.hora_entrada, 'dd/MM') || '',
+      estimate: paid
+        ? null
+        : computeFare(
+            item.hora_entrada,
+            until,
+            tarifa,
+            this.Playa?.tolerancia
+          ).toFixed(2),
+    };
+
+    this.stayCache.set(item, { at: this.estimateNow, state: item.state, view });
+    return view;
   }
 
   // Filtrar datos para la tabla
@@ -487,8 +584,17 @@ export class PlayaComponent implements OnInit, OnDestroy {
 
   // Métodos para imprimir tickets y pagos
   printTicket(item: Auto, newState: number) {
-    if (newState === 2 && item.total_pagar) {
-      // Estado 2: Usar datos ya almacenados para generar ticket de venta
+    if (newState === 2) {
+      // Estado 2: Usar datos ya almacenados para generar ticket de venta.
+      // A paid row never goes through generateTicketPDF: that would ask the
+      // server to set state 2, which only the payment flow may do.
+      if (item.total_pagar == null) {
+        this.showNotification(
+          'Este vehículo no tiene un ticket de venta registrado',
+          'error'
+        );
+        return;
+      }
       this.pdfClient.generateTicketVentaPDF(item, this.Playa);
     } else {
       // Estados 0 y 1: Generar ticket normal
@@ -732,21 +838,31 @@ export class PlayaComponent implements OnInit, OnDestroy {
 
     paymentObservable.subscribe({
       next: (response: any) => {
+        // The server decides what was charged; montoTotal above is only the
+        // browser's estimate and is never shown as the paid amount.
+        if (response?.total_pagar == null) {
+          this.loadVehicleData();
+          this.showNotification(
+            `El pago de ${item.placa} ya estaba registrado`,
+            'info'
+          );
+          return;
+        }
+
+        const totalCobrado = Number(response.total_pagar).toFixed(2);
         const index = this.placas.findIndex((p) => this.isSameVehicle(p, item));
 
         if (index !== -1) {
-          this.placas[index].state = 2;
-          this.placas[index].total_pagar = montoTotal.toFixed(2);
-          // Guardar el ID del ticket generado
-          if (response.documentId) {
-            (this.placas[index] as any).ticket_id = response.documentId;
-          }
+          const row = this.placas[index] as any;
+          row.state = 2;
+          row.total_pagar = totalCobrado;
+          row.hora_salida = response.hora_salida;
+          row.ticket_id = response.ticket_id ?? response.documentId;
+          row.horas_cobradas = response.horas_cobradas;
         }
 
         this.showNotification(
-          `Pago procesado para ${item.placa}. Total: S/. ${montoTotal.toFixed(
-            2
-          )}`,
+          `Pago procesado para ${item.placa}. Total: S/. ${totalCobrado}`,
           'success'
         );
       },

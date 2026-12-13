@@ -126,11 +126,13 @@ export class jsPDFclient {
     this.totalHoras = this.calcularHorasEntreFechas(
       item.hora_entrada,
       fechaHora,
-      15
+      Number(playa.tolerancia) || 0
     );
     let tarifa = 'id_moto' in item ? playa.tarifaMoto : playa.tarifaAuto;
-    const N2W = this.convertAmountToWords(this.totalHoras * tarifa);
+    // Browser estimate only; replaced below by what the server charged.
+    let total = this.totalHoras * tarifa;
     let numBoleta: string = '';
+    let ticketId: any = null;
 
     try {
       if ('id_auto' in item) {
@@ -143,6 +145,11 @@ export class jsPDFclient {
           )
         );
         numBoleta = response.documentId;
+        ticketId = response.ticket_id ?? response.documentId;
+        if (response.total_pagar != null) total = Number(response.total_pagar);
+        if (response.horas_cobradas != null)
+          this.totalHoras = response.horas_cobradas;
+        if (response.hora_salida) fechaHora = new Date(response.hora_salida);
       } else {
         const response = await this.toPromise(
           this._servicioApi.motoPagoTicketVenta(
@@ -153,6 +160,11 @@ export class jsPDFclient {
           )
         );
         numBoleta = response.documentId;
+        ticketId = response.ticket_id ?? response.documentId;
+        if (response.total_pagar != null) total = Number(response.total_pagar);
+        if (response.horas_cobradas != null)
+          this.totalHoras = response.horas_cobradas;
+        if (response.hora_salida) fechaHora = new Date(response.hora_salida);
       }
 
       numBoleta = numBoleta ? numBoleta.toString().padStart(5, '0') : '00000';
@@ -170,7 +182,10 @@ export class jsPDFclient {
           this.errorMessage = null; // Optionally clear the message
         }, 1000); // Match this duration with the CSS transition duration
       }, 10000); // Display alert for 5 seconds
+      // No payment was recorded, so there is no sale ticket to print.
+      return;
     }
+    const N2W = this.convertAmountToWords(total);
     const doc = new jsPDF({
       unit: 'mm',
       format: [79, 100],
@@ -226,7 +241,7 @@ export class jsPDFclient {
     doc.text('HR', 12, 57.5);
     doc.text('SERVICIO PLAYA', 18, 57.5);
     doc.text(String(Number(tarifa).toFixed(2)), 56.5, 57.5, { align: 'right' });
-    doc.text(`${(this.totalHoras * tarifa).toFixed(2)}`, 73, 57.5, {
+    doc.text(`${total.toFixed(2)}`, 73, 57.5, {
       align: 'right',
     });
     doc.line(2, 60.5, 77, 60.5);
@@ -240,7 +255,7 @@ export class jsPDFclient {
     );
     doc.setFontSize(10);
     doc.text('TOTAL:', 40, 71);
-    doc.text(`S./ ${(this.totalHoras * tarifa).toFixed(2)}`, 73, 71, {
+    doc.text(`S./ ${total.toFixed(2)}`, 73, 71, {
       align: 'right',
     });
 
@@ -285,21 +300,29 @@ export class jsPDFclient {
       }, 10000);
     };
 
-    item.state = newState;
-    item.total_pagar = this.totalHoras * tarifa;
+    // Mirror what the server recorded (a successful payment is always state 2).
+    item.state = 2;
+    item.total_pagar = total.toFixed(2);
+    item.hora_salida = fechaHora;
+    item.horas_cobradas = this.totalHoras;
+    if (ticketId) item.ticket_id = ticketId;
   }
 
   public generateTicketVentaPDF(item: any, playa: any): void {
     // Usar datos ya almacenados en la base de datos
     const totalPagar = parseFloat(item.total_pagar) || 0;
     const tarifa = 'id_moto' in item ? playa.tarifaMoto : playa.tarifaAuto;
-    const totalHoras = Math.ceil(totalPagar / tarifa) || 1;
+    // Hours the server charged when known (right after the payment); after a
+    // reload they are not sent, so derive them from the stored amount.
+    const totalHoras =
+      item.horas_cobradas || Math.ceil(totalPagar / tarifa) || 1;
     const N2W = this.convertAmountToWords(totalPagar);
 
-    // Obtener número de ticket desde la base de datos con formato profesional
+    // Obtener número de ticket desde la base de datos con formato profesional.
+    // Without a ticket id print "S/N" (sin número), never an invented number.
     const ticketNumber = item.ticket_id
       ? item.ticket_id.toString().padStart(8, '0')
-      : '00000001';
+      : 'S/N';
     const serieTicket = `T001-${ticketNumber}`;
 
     const doc = new jsPDF({
