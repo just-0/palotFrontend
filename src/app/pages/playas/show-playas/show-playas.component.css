@@ -16,3 +16,140 @@
   animation: slideUpStagger 0.6s ease-out forwards;
   opacity: 0;
 }
+/* ------------------------------------------------------------------
+   Playa photo and billing switch.
+
+   Colours are set here, with their own dark values, because the global
+   dark-mode overrides in styles.css repaint bg-blue-* / bg-gray-* utilities
+   with hard-coded hex values; these classes are out of their reach.
+   `blue` in the Tailwind theme is the brand teal.
+   ------------------------------------------------------------------ */
+
+/* Card header when the playa has no photo */
+.playa-photo-empty {
+  background-color: theme('colors.blue.50');
+  color: theme('colors.blue.300');
+}
+
+:host-context(.dark) .playa-photo-empty {
+  background-color: theme('colors.slate.700');
+  color: theme('colors.slate.500');
+}
+
+/* Thumbnail in the create/edit form */
+.playa-photo-thumb {
+  @apply flex h-20 w-28 flex-shrink-0 items-center justify-center overflow-hidden rounded-lg;
+  background-color: theme('colors.gray.100');
+  border: 1px solid theme('colors.gray.300');
+  color: theme('colors.gray.400');
+}
+
+:host-context(.dark) .playa-photo-thumb {
+  background-color: theme('colors.slate.700');
+  border-color: theme('colors.slate.600');
+  color: theme('colors.slate.500');
+}
+
+.photo-btn {
+  @apply inline-flex items-center justify-center rounded-lg px-4 text-sm font-semibold transition-colors;
+  min-height: 40px;
+  background-color: theme('colors.blue.600');
+  color: #fff;
+}
+
+.photo-btn:hover {
+  background-color: theme('colors.blue.700');
+}
+
+.photo-btn-quiet {
+  background-color: transparent;
+  border: 1px solid theme('colors.gray.300');
+  color: theme('colors.gray.700');
+}
+
+.photo-btn-quiet:hover {
+  background-color: theme('colors.gray.100');
+}
+
+:host-context(.dark) .photo-btn:not(.photo-btn-quiet):hover {
+  background-color: theme('colors.blue.500');
+}
+
+:host-context(.dark) .photo-btn-quiet {
+  border-color: theme('colors.slate.500');
+  color: theme('colors.slate.100');
+}
+
+:host-context(.dark) .photo-btn-quiet:hover {
+  background-color: theme('colors.slate.600');
+}
+
+/* Billing row: the whole row tints when the switch is on */
+.billing-row {
+  @apply flex items-center justify-between gap-4 rounded-lg p-4 transition-colors;
+  background-color: theme('colors.gray.50');
+  border: 1px solid theme('colors.gray.300');
+}
+
+.billing-row.is-on {
+  background-color: theme('colors.blue.50');
+  border-color: theme('colors.blue.400');
+}
+
+:host-context(.dark) .billing-row {
+  background-color: theme('colors.slate.700');
+  border-color: theme('colors.slate.600');
+}
+
+:host-context(.dark) .billing-row.is-on {
+  background-color: rgb(56 134 159 / 0.18);
+  border-color: theme('colors.blue.400');
+}
+
+.switch-state {
+  @apply text-sm font-semibold;
+  color: theme('colors.gray.500');
+}
+
+.billing-row.is-on .switch-state {
+  color: theme('colors.blue.700');
+}
+
+:host-context(.dark) .switch-state {
+  color: theme('colors.slate.400');
+}
+
+:host-context(.dark) .billing-row.is-on .switch-state {
+  color: theme('colors.blue.300');
+}
+
+/* Switch: 56x32 track, 24px knob with a 4px inset */
+.switch {
+  @apply relative inline-flex flex-shrink-0 items-center rounded-full transition-colors;
+  width: 56px;
+  height: 32px;
+  background-color: theme('colors.gray.400');
+}
+
+.switch.is-on {
+  background-color: theme('colors.blue.600');
+}
+
+:host-context(.dark) .switch {
+  background-color: theme('colors.slate.500');
+}
+
+:host-context(.dark) .switch.is-on {
+  background-color: theme('colors.blue.400');
+}
+
+.switch-knob {
+  @apply inline-block rounded-full bg-white shadow transition-transform;
+  width: 24px;
+  height: 24px;
+  transform: translateX(4px);
+}
+
+.switch.is-on .switch-knob {
+  transform: translateX(28px);
+}

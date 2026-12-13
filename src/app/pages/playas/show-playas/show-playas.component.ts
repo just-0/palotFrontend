@@ -7,6 +7,11 @@ import { Router } from '@angular/router';
 import { CurrentPlayaService } from '../../../services/current-playa.service';
 import { LoginService } from '../../../services/login.service';
 import { environment } from '../../../../environments/environment';
+import { Observable, of } from 'rxjs';
+import { catchError, map } from 'rxjs/operators';
+
+const PLAYA_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const PLAYA_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 
 @Component({
     selector: 'app-show-playas',
@@ -15,7 +20,6 @@ import { environment } from '../../../../environments/environment';
     standalone: false
 })
 export class ShowPlayasComponent implements OnInit {
-  defaultPlayaImageUrl = environment.defaultPlayaImageUrl;
   playas: any[] = []; // Array para almacenar los datos de las playas
   selectedPlaya: any = null;
   isLoadingPlayas = true; // Estado de carga de playas
@@ -26,6 +30,12 @@ export class ShowPlayasComponent implements OnInit {
   isLoading = false;
   currentUser: any = null;
   editingPlaya: any = null;
+
+  // Playa photo, held in the form until the playa itself is saved
+  selectedImageFile: File | null = null;
+  imagePreviewUrl: string | null = null;
+  removeExistingImage = false;
+  imageError = '';
   
   // Modal para eliminar playa
   showDeleteModal = false;
@@ -60,6 +70,91 @@ export class ShowPlayasComponent implements OnInit {
     const token = this.playaForm.get('cam_token')?.value;
     if (!token) return '';
     return `${environment.apiBaseUrl}/vehicle-detection?token=${token}`;
+  }
+
+  // Stored photos are paths on the API server (/uploads/playas/...).
+  playaImageUrl(playa: any): string | null {
+    return playa?.image ? environment.apiBaseUrl + playa.image : null;
+  }
+
+  onImageSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = ''; // lets the same file be picked again after "Quitar"
+    if (!file) return;
+
+    if (!PLAYA_IMAGE_TYPES.includes(file.type)) {
+      this.imageError = 'Usa una imagen JPG, PNG o WebP';
+      return;
+    }
+    if (file.size > PLAYA_IMAGE_MAX_BYTES) {
+      this.imageError = 'La imagen supera los 5 MB';
+      return;
+    }
+
+    this.clearImagePreview();
+    this.imageError = '';
+    this.selectedImageFile = file;
+    this.removeExistingImage = false;
+    this.imagePreviewUrl = URL.createObjectURL(file);
+  }
+
+  removeImage(): void {
+    this.clearImagePreview();
+    this.imageError = '';
+    this.selectedImageFile = null;
+    this.removeExistingImage = !!this.editingPlaya?.image;
+  }
+
+  private clearImagePreview(): void {
+    if (this.imagePreviewUrl?.startsWith('blob:')) {
+      URL.revokeObjectURL(this.imagePreviewUrl);
+    }
+    this.imagePreviewUrl = null;
+  }
+
+  private resetImageState(playa: any = null): void {
+    this.clearImagePreview();
+    this.selectedImageFile = null;
+    this.removeExistingImage = false;
+    this.imageError = '';
+    this.imagePreviewUrl = this.playaImageUrl(playa);
+  }
+
+  // Uploads or removes the photo once the playa exists. Emits the stored
+  // path, null when removed, or undefined when there was nothing to change.
+  // A photo failure never undoes the playa save; it is reported instead.
+  private saveImageChange(playaId: number): Observable<string | null | undefined> {
+    const url = `${environment.apiBaseUrl}/playas/${playaId}/image`;
+    let request: Observable<any>;
+
+    if (this.selectedImageFile) {
+      // The file is the request body; HttpClient sends its own type header.
+      request = this.http.put(url, this.selectedImageFile);
+    } else if (this.removeExistingImage) {
+      request = this.http.delete(url);
+    } else {
+      return of(undefined);
+    }
+
+    return request.pipe(
+      map((res: any) => res?.image ?? null),
+      catchError((error) => {
+        const reason = error.error?.message || 'no se pudo guardar la foto';
+        this.showNotification(`La playa se guardó, pero ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`, 'error');
+        return of(undefined);
+      })
+    );
+  }
+
+  toggleFacturacion(): void {
+    const control = this.playaForm.get('facturacion');
+    control?.setValue(!control.value);
+    control?.markAsDirty();
+  }
+
+  get facturacionOn(): boolean {
+    return !!this.playaForm.get('facturacion')?.value;
   }
 
   copyToClipboard(text: string): void {
@@ -172,6 +267,7 @@ export class ShowPlayasComponent implements OnInit {
     }
     this.editingPlaya = null;
     this.playaForm.reset();
+    this.resetImageState();
     this.showPlayaModal = true;
   }
 
@@ -193,6 +289,7 @@ export class ShowPlayasComponent implements OnInit {
       cam_password: '', // no se precarga (write-only); vacío = no cambiar
       cam_token: playa.cam_token || ''
     });
+    this.resetImageState(playa);
     this.showPlayaModal = true;
   }
 
@@ -200,6 +297,7 @@ export class ShowPlayasComponent implements OnInit {
     this.showPlayaModal = false;
     this.editingPlaya = null;
     this.playaForm.reset();
+    this.resetImageState();
   }
 
   createPlaya() {
@@ -217,11 +315,14 @@ export class ShowPlayasComponent implements OnInit {
         .subscribe({
           next: (response: any) => {
             if (response.success) {
-              this.loadPlayas(); // Recargar la lista
-              this.closePlayaModal();
-            } else {
-              alert(response.message || 'Error al actualizar la playa');
+              this.saveImageChange(this.editingPlaya.id_playa).subscribe(() => {
+                this.loadPlayas(); // Recargar la lista
+                this.closePlayaModal();
+                this.isLoading = false;
+              });
+              return;
             }
+            alert(response.message || 'Error al actualizar la playa');
             this.isLoading = false;
           },
           error: (error) => {
@@ -242,18 +343,22 @@ export class ShowPlayasComponent implements OnInit {
         .subscribe({
           next: (response: any) => {
             if (response.success) {
-              this.loadPlayas(); // Recargar la lista
-              // Si tiene cámara, reabrir en edición para mostrar el token y la
-              // URL que hay que configurar en la Hikvision.
-              if (response.data?.cam_token) {
-                this.openEditPlayaModal(response.data);
-                this.showNotification('Playa creada. Configura la cámara con la URL de abajo.', 'success');
-              } else {
-                this.closePlayaModal();
-              }
-            } else {
-              alert(response.message || 'Error al crear la playa');
+              this.saveImageChange(response.data?.id_playa).subscribe((image) => {
+                if (image !== undefined && response.data) response.data.image = image;
+                this.loadPlayas(); // Recargar la lista
+                // Si tiene cámara, reabrir en edición para mostrar el token y la
+                // URL que hay que configurar en la Hikvision.
+                if (response.data?.cam_token) {
+                  this.openEditPlayaModal(response.data);
+                  this.showNotification('Playa creada. Configura la cámara con la URL de abajo.', 'success');
+                } else {
+                  this.closePlayaModal();
+                }
+                this.isLoading = false;
+              });
+              return;
             }
+            alert(response.message || 'Error al crear la playa');
             this.isLoading = false;
           },
           error: (error) => {
@@ -315,12 +420,6 @@ export class ShowPlayasComponent implements OnInit {
   isFieldInvalid(fieldName: string): boolean {
     const field = this.playaForm.get(fieldName);
     return !!(field && field.invalid && (field.dirty || field.touched));
-  }
-
-  // Manejar el toggle de facturación
-  onFacturacionToggle(event: any) {
-    const isChecked = event.target.checked;
-    this.playaForm.patchValue({ facturacion: isChecked });
   }
 
   // Obtener número de playas abiertas
