@@ -8,8 +8,36 @@ module.exports = {
     extend: {
       fontFamily: {
         'inter': ['Inter', 'sans-serif'],
+        'display': ['Outfit', 'Inter', 'sans-serif'],
       },
       colors: {
+        // Harbor palette: replaces Tailwind's default blue/purple so every
+        // existing bg-blue-*/text-purple-* class shifts to the brand hue
+        // without touching templates.
+        blue: {
+          50: '#f1f7f9',
+          100: '#ddecf1',
+          200: '#bedde6',
+          300: '#8fc3d4',
+          400: '#58a2ba',
+          500: '#38869f',
+          600: '#276e86',
+          700: '#235a6e',
+          800: '#224a5a',
+          900: '#1f3e4c',
+        },
+        purple: {
+          50: '#f0f6f8',
+          100: '#dceaee',
+          200: '#b9d5dd',
+          300: '#88b5c2',
+          400: '#4f8ba0',
+          500: '#2d7288',
+          600: '#1f5468',
+          700: '#1b4759',
+          800: '#193c4b',
+          900: '#16333f',
+        },
         primary: {
           50: '#eff6ff',
           100: '#dbeafe',
