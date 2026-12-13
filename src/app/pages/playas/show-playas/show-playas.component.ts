@@ -50,8 +50,40 @@ export class ShowPlayasComponent implements OnInit {
       facturacion: [false], // Campo para facturación SUNAT
       cam_url: [''], // URL de la cámara
       cam_user: [''], // Usuario de la cámara
-      cam_password: [''] // Contraseña de la cámara
+      cam_password: [''], // Contraseña de la cámara
+      cam_token: [''] // Token que la cámara envía para autenticarse (solo lectura)
     });
+  }
+
+  // URL exacta que se configura en la cámara Hikvision para el push ANPR.
+  get camConfigUrl(): string {
+    const token = this.playaForm.get('cam_token')?.value;
+    if (!token) return '';
+    return `${environment.apiBaseUrl}/vehicle-detection?token=${token}`;
+  }
+
+  copyToClipboard(text: string): void {
+    if (!text) return;
+    navigator.clipboard?.writeText(text).then(
+      () => this.showNotification('Copiado al portapapeles', 'success'),
+      () => this.showNotification('No se pudo copiar', 'error')
+    );
+  }
+
+  regenerateCamToken(): void {
+    if (!this.editingPlaya) return;
+    this.http
+      .post(`${environment.apiBaseUrl}/playas/${this.editingPlaya.id_playa}/regenerate-cam-token`, {})
+      .subscribe({
+        next: (res: any) => {
+          if (res.success && res.cam_token) {
+            this.playaForm.patchValue({ cam_token: res.cam_token });
+            this.editingPlaya.cam_token = res.cam_token;
+            this.showNotification('Token regenerado. Actualiza la cámara con la nueva URL.', 'success');
+          }
+        },
+        error: () => this.showNotification('Error al regenerar el token', 'error'),
+      });
   }
   ngOnInit(): void {
     this.currentUser = this.loginService.getCurrentUser();
@@ -158,7 +190,8 @@ export class ShowPlayasComponent implements OnInit {
       facturacion: playa.facturacion || false,
       cam_url: playa.cam_url || '',
       cam_user: playa.cam_user || '',
-      cam_password: playa.cam_password || ''
+      cam_password: '', // no se precarga (write-only); vacío = no cambiar
+      cam_token: playa.cam_token || ''
     });
     this.showPlayaModal = true;
   }
@@ -210,7 +243,14 @@ export class ShowPlayasComponent implements OnInit {
           next: (response: any) => {
             if (response.success) {
               this.loadPlayas(); // Recargar la lista
-              this.closePlayaModal();
+              // Si tiene cámara, reabrir en edición para mostrar el token y la
+              // URL que hay que configurar en la Hikvision.
+              if (response.data?.cam_token) {
+                this.openEditPlayaModal(response.data);
+                this.showNotification('Playa creada. Configura la cámara con la URL de abajo.', 'success');
+              } else {
+                this.closePlayaModal();
+              }
             } else {
               alert(response.message || 'Error al crear la playa');
             }
@@ -308,7 +348,7 @@ export class ShowPlayasComponent implements OnInit {
     } else if (playa.horaAbierto && playa.horaCerrado) {
       return 'w-full bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white font-semibold py-3 px-4 rounded-lg transition-all duration-300 transform hover:scale-105 shadow-lg hover:shadow-xl';
     } else {
-      return 'w-full bg-gradient-to-r from-blue-500 to-purple-600 hover:from-blue-600 hover:to-purple-700 text-white font-semibold py-3 px-4 rounded-lg transition-all duration-300 transform hover:scale-105 shadow-lg hover:shadow-xl';
+      return 'w-full bg-blue-700 hover:bg-blue-800 text-white font-semibold py-3 px-4 rounded-lg transition-all duration-300 transform hover:scale-105 shadow-lg hover:shadow-xl';
     }
   }
 

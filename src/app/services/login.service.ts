@@ -57,6 +57,11 @@ export class LoginService {
     this.currentUser = null;
     this.cookieService.delete('isLoggedIn');
     localStorage.removeItem('currentUser');
+    localStorage.removeItem('token');
+  }
+
+  getToken(): string | null {
+    return localStorage.getItem('token');
   }
 
   getCurrentUser() {
@@ -79,12 +84,13 @@ export class LoginService {
       username: username,
       password: password,
     };
-    return this._httpClient.post<{success: boolean, user?: any}>(this.baseURL, data).pipe(
-      map((response: {success: boolean, user?: any}) => {
-        if (response.success && response.user) {
-          // Guardar información del usuario
+    return this._httpClient.post<{success: boolean, user?: any, token?: string}>(this.baseURL, data).pipe(
+      map((response: {success: boolean, user?: any, token?: string}) => {
+        if (response.success && response.user && response.token) {
+          // Guardar información del usuario y el token JWT
           this.currentUser = response.user;
           localStorage.setItem('currentUser', JSON.stringify(response.user));
+          localStorage.setItem('token', response.token);
           this.login();
         }
         return response.success;

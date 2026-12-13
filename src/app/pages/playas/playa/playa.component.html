@@ -8,7 +8,7 @@
           <!-- Playa Information -->
           <div class="flex items-center space-x-4">
             <div
-              class="w-10 h-10 lg:w-12 lg:h-12 bg-gradient-to-r from-blue-500 to-purple-600 rounded-lg flex items-center justify-center shadow-md">
+              class="w-10 h-10 lg:w-12 lg:h-12 bg-blue-700 rounded-lg flex items-center justify-center shadow-md">
               <svg class="w-5 h-5 lg:w-6 lg:h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                   d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4">
@@ -625,39 +625,38 @@
 
         <!-- Deslizador tipo "Slide to Unlock" -->
         <div class="mb-6">
-          <p class="text-sm text-gray-500 text-center mb-6">
+          <p class="text-sm text-gray-500 text-center mb-4">
             Desliza para cerrar la playa
           </p>
 
-          <!-- Contenedor del deslizador -->
-          <div class="slide-container relative mx-auto bg-gray-100 rounded-full overflow-hidden shadow-inner"
-            style="width: 300px; height: 60px;">
-            <!-- Fondo con gradiente -->
+          <!-- Track del deslizador (ancho responsivo, medido en runtime) -->
+          <div #slideTrack
+            class="slide-container relative w-full max-w-[320px] h-14 mx-auto bg-gray-100 rounded-full overflow-hidden shadow-inner select-none">
+            <!-- Relleno de progreso -->
             <div
-              class="absolute top-0 left-0 h-full bg-gradient-to-r from-orange-400 to-red-500 rounded-full transition-all duration-300 ease-out"
-              [style.width.px]="slidePosition + 60"></div>
+              class="absolute top-0 left-0 h-full bg-gradient-to-r from-orange-400 to-red-500 rounded-full"
+              [class.transition-all]="!isSliding" [class.duration-300]="!isSliding"
+              [style.width.px]="slidePosition + 52"></div>
 
-            <!-- Texto de fondo -->
-            <div class="absolute inset-0 flex items-center justify-center z-10">
+            <!-- Texto -->
+            <div class="absolute inset-0 flex items-center justify-center z-10 px-14">
               <span class="font-semibold text-sm select-none pointer-events-none transition-colors duration-200"
-                [class.text-white]="slidePosition > 120" [class.text-gray-600]="slidePosition <= 120">
-                {{ slidePosition > 200 ? 'Cerrando playa...' : 'Desliza para cerrar →' }}
+                [class.text-white]="getSlidePercentage() > 45" [class.text-gray-600]="getSlidePercentage() <= 45">
+                {{ getSlidePercentage() > 90 ? 'Cerrando playa...' : 'Desliza para cerrar →' }}
               </span>
             </div>
 
             <!-- Botón deslizable -->
             <div
-              class="slide-button absolute top-1 left-1 w-14 h-14 bg-white rounded-full shadow-lg cursor-grab active:cursor-grabbing flex items-center justify-center z-20"
-              [style.transform]="'translateX(' + slidePosition + 'px)'" (mousedown)="startSlide($event)"
-              (touchstart)="startSlide($event)" [class.cursor-grabbing]="isSliding">
-              <svg class="w-6 h-6 text-gray-600 transition-transform duration-200" [class.rotate-12]="isSliding"
-                fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+              class="slide-button absolute top-1 left-1 w-12 h-12 bg-white rounded-full shadow-lg cursor-grab active:cursor-grabbing flex items-center justify-center z-20 touch-none"
+              [class.transition-transform]="!isSliding" [class.duration-300]="!isSliding"
+              [style.transform]="'translateX(' + slidePosition + 'px)'"
+              (mousedown)="startSlide($event)" (touchstart)="startSlide($event)">
+              <svg class="w-6 h-6 text-orange-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"></path>
               </svg>
             </div>
           </div>
-
-
         </div>
       </div>
 

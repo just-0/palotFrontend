@@ -56,6 +56,7 @@ export class PlayaComponent implements OnInit, OnDestroy {
   slidePosition = 0;
   isSliding = false;
   isCerrandoPlaya = false;
+  private maxTravel = 0; // recorrido útil del slider, medido en runtime
 
   // PDF Client y Placa Manual
   pdfClient: jsPDFclient;
@@ -139,64 +140,69 @@ export class PlayaComponent implements OnInit, OnDestroy {
 
   // Método para calcular el porcentaje del deslizador
   getSlidePercentage(): number {
-    return Math.round((this.slidePosition / 240) * 100);
+    if (!this.maxTravel) return 0;
+    return Math.round((this.slidePosition / this.maxTravel) * 100);
   }
 
-  // Métodos para el deslizador tipo "slide to unlock"
+  // Deslizador "slide to unlock". Mide el recorrido real del track para
+  // funcionar con cualquier ancho, y confirma solo al llegar al final.
   startSlide(event: MouseEvent | TouchEvent) {
     if (this.isCerrandoPlaya) return;
-
     event.preventDefault();
-    this.isSliding = true;
 
+    // El track es el padre del botón. Recorrido = ancho - botón(48) - insets(8).
+    const handle = event.currentTarget as HTMLElement;
+    const track = handle.parentElement;
+    this.maxTravel = track ? Math.max(track.clientWidth - 48 - 8, 0) : 0;
+
+    this.isSliding = true;
     const startX =
       event instanceof MouseEvent ? event.clientX : event.touches[0].clientX;
     const startPosition = this.slidePosition;
 
     const handleMove = (moveEvent: MouseEvent | TouchEvent) => {
       if (!this.isSliding) return;
+      if (moveEvent.cancelable) moveEvent.preventDefault();
 
       const currentX =
         moveEvent instanceof MouseEvent
           ? moveEvent.clientX
           : moveEvent.touches[0].clientX;
       const deltaX = currentX - startX;
+      this.slidePosition = Math.min(
+        Math.max(startPosition + deltaX, 0),
+        this.maxTravel
+      );
 
-      // Calcular nueva posición (máximo 240px para un contenedor de 300px)
-      const newPosition = Math.min(Math.max(startPosition + deltaX, 0), 240);
-      this.slidePosition = newPosition;
-
-      // Si llega al final, cerrar la playa
-      if (newPosition >= 240) {
-        this.isSliding = false;
+      // Confirmar al llegar (con pequeño margen de tolerancia).
+      if (this.slidePosition >= this.maxTravel - 2) {
+        this.slidePosition = this.maxTravel;
+        this.finishSlide(handleMove, handleEnd);
         this.cerrarPlaya();
-        return;
       }
     };
 
     const handleEnd = () => {
-      this.isSliding = false;
-
-      // Si no llegó al final, resetear suavemente
-      if (this.slidePosition < 240) {
-        const resetInterval = setInterval(() => {
-          this.slidePosition = Math.max(this.slidePosition - 8, 0);
-          if (this.slidePosition <= 0) {
-            clearInterval(resetInterval);
-          }
-        }, 16);
-      }
-
-      document.removeEventListener('mousemove', handleMove);
-      document.removeEventListener('mouseup', handleEnd);
-      document.removeEventListener('touchmove', handleMove);
-      document.removeEventListener('touchend', handleEnd);
+      this.finishSlide(handleMove, handleEnd);
+      // Si no llegó al final, vuelve suave a 0 (transición CSS).
+      if (!this.isCerrandoPlaya) this.slidePosition = 0;
     };
 
     document.addEventListener('mousemove', handleMove);
     document.addEventListener('mouseup', handleEnd);
-    document.addEventListener('touchmove', handleMove);
+    document.addEventListener('touchmove', handleMove, { passive: false });
     document.addEventListener('touchend', handleEnd);
+  }
+
+  private finishSlide(
+    handleMove: (e: MouseEvent | TouchEvent) => void,
+    handleEnd: () => void
+  ) {
+    this.isSliding = false;
+    document.removeEventListener('mousemove', handleMove);
+    document.removeEventListener('mouseup', handleEnd);
+    document.removeEventListener('touchmove', handleMove);
+    document.removeEventListener('touchend', handleEnd);
   }
 
   cerrarPlaya() {
@@ -578,6 +584,17 @@ export class PlayaComponent implements OnInit, OnDestroy {
         error: (error) => {
           console.error('Error en WebSocket:', error);
         },
+      })
+    );
+
+    // La foto de la placa llega un momento después del alta: actualizar la fila.
+    this.subscription.add(
+      this.webSocketService.onVehicleImageUpdated().subscribe({
+        next: (data) => {
+          const row = this.placas.find((p) => p.id_auto === data.id_auto);
+          if (row) row.image = data.image;
+        },
+        error: () => {},
       })
     );
 

@@ -35,10 +35,19 @@ export class WebSocketService {
     }
 
     try {
+      // El servidor exige el JWT en el handshake (io.use).
+      let token: string | null = null;
+      try {
+        token = localStorage.getItem('token');
+      } catch (_) {
+        token = null;
+      }
+
       this.socket = io(environment.apiBaseUrl, {
         transports: ['websocket', 'polling'],
         timeout: 20000,
-        forceNew: true
+        forceNew: true,
+        auth: { token },
       });
 
       this.socket.on('connect', () => {
@@ -117,6 +126,24 @@ export class WebSocketService {
       return () => {
         if (this.socket) {
           this.socket.off('vehicle-detected');
+        }
+      };
+    });
+  }
+
+  /**
+   * Escucha cuando la foto de una placa ya se descargó (llega después del alta)
+   */
+  onVehicleImageUpdated(): Observable<{ id_auto: number; image: string; id_playa: number }> {
+    return new Observable(observer => {
+      if (!this.socket) {
+        observer.error('WebSocket no conectado');
+        return;
+      }
+      this.socket.on('vehicle-image-updated', (data: any) => observer.next(data));
+      return () => {
+        if (this.socket) {
+          this.socket.off('vehicle-image-updated');
         }
       };
     });
