@@ -119,6 +119,11 @@ export class PlayaComponent implements OnInit, OnDestroy {
     },
   ];
 
+  /** Tabs actually shown; the Boletas tab only exists for playas that bill. */
+  visibleTabs: Tab[] = this.tabs;
+
+  private readonly BILLING_TAB = 2;
+
   ngOnInit(): void {
     this.Playa = this.currentPlayaService.getCurrentPlaya();
     this.currentUser = this.loginService.getCurrentUser();
@@ -132,6 +137,10 @@ export class PlayaComponent implements OnInit, OnDestroy {
       }, 100);
       return;
     }
+
+    this.applyBillingVisibility();
+    this.refreshPlayaConfig();
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
 
     // Solo actualizar la hora cada segundo (sin polling de datos)
     this.subscription.add(
@@ -158,10 +167,57 @@ export class PlayaComponent implements OnInit, OnDestroy {
     this.subscription.unsubscribe();
     this.vehicleLoadSubscription?.unsubscribe();
     this.compactQuery.removeEventListener('change', this.onCompactChange);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
 
     // Desconectar WebSocket al salir del componente
     this.webSocketService.leavePlayaRoom();
     this.webSocketService.disconnect();
+  }
+
+  private onVisibilityChange = (): void => {
+    if (document.visibilityState === 'visible') {
+      this.ngZone.run(() => this.refreshPlayaConfig());
+    }
+  };
+
+  /**
+   * The playa kept in localStorage is a snapshot taken when the cashier
+   * entered. Fares, tolerance and billing can be changed by an admin
+   * afterwards, so the screen re-reads them instead of trusting the snapshot.
+   * A failed request keeps the snapshot: the server still has the last word
+   * on what gets charged.
+   */
+  private refreshPlayaConfig(): void {
+    const id = this.Playa?.id_playa;
+    if (id == null) return;
+
+    this.subscription.add(
+      this.http
+        .get<any[]>(`${environment.apiBaseUrl}/playas`)
+        .pipe(catchError(() => of(null)))
+        .subscribe((playas) => {
+          const fresh = Array.isArray(playas)
+            ? playas.find((p) => p?.id_playa === id)
+            : null;
+          if (!fresh) return;
+
+          this.Playa = { ...this.Playa, ...fresh };
+          this.currentPlayaService.setCurrentPlaya(this.Playa);
+          this.applyBillingVisibility();
+          // Estimates are cached per tick; a new fare must not wait a minute.
+          this.estimateNow = Date.now();
+        })
+    );
+  }
+
+  private applyBillingVisibility(): void {
+    const billing = this.isFacturacionEnabled();
+    this.visibleTabs = billing
+      ? this.tabs
+      : this.tabs.filter((_, i) => i !== this.BILLING_TAB);
+    if (!billing && this.activeTab === this.BILLING_TAB) {
+      this.activeTab = 1;
+    }
   }
 
   salirPlaya() {
@@ -895,27 +951,26 @@ export class PlayaComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Genera boleta directa para un vehículo
-   * Mantiene el estado en 2 (CANCELADO)
+   * Billing is not wired to the invoicing service yet. Say so instead of
+   * reporting a boleta or factura that was never issued.
    */
   generateBoleta(item: Auto | Moto): void {
-    this.showNotification('Generando boleta...', 'info');
-
-    setTimeout(() => {
-      this.showNotification(`Boleta generada para ${item.placa}`, 'success');
-    }, 1000);
+    this.notifyBillingNotConnected('boleta', item);
   }
 
   generateFactura(item: Auto | Moto): void {
-    this.showNotification('Generando factura...', 'info');
+    this.notifyBillingNotConnected('factura', item);
+  }
 
-    setTimeout(() => {
-      this.showNotification(`Factura generada para ${item.placa}`, 'success');
-    }, 1000);
+  private notifyBillingNotConnected(doc: string, item: Auto | Moto): void {
+    this.showNotification(
+      `No se emitió la ${doc} de ${item.placa}: la facturación aún no está conectada`,
+      'error'
+    );
   }
 
   openPersonalizadoModal(item: Auto | Moto): void {
-    this.showNotification(`Documento personalizado para ${item.placa}`, 'info');
+    this.notifyBillingNotConnected('boleta o factura', item);
   }
 
   /**

@@ -23,7 +23,7 @@
         <!-- Tabs -->
         <div class="order-last -mb-px flex w-full overflow-x-auto lg:order-none lg:w-auto lg:flex-1 lg:self-end"
           role="tablist" aria-label="Secciones de la playa">
-          <button *ngFor="let tab of tabs; let i = index" type="button" role="tab" (click)="activeTab = i"
+          <button *ngFor="let tab of visibleTabs; let i = index" type="button" role="tab" (click)="activeTab = i"
             class="playa-tab" [class.is-active]="activeTab === i" [attr.aria-selected]="activeTab === i">
             <svg class="hidden h-5 w-5 shrink-0 sm:block" fill="none" stroke="currentColor" viewBox="0 0 24 24"
               aria-hidden="true">
@@ -421,7 +421,7 @@
       </div>
 
       <!-- Boletas Tab -->
-      <div *ngIf="activeTab === 2" class="space-y-8">
+      <div *ngIf="activeTab === 2 && isFacturacionEnabled()" class="space-y-8">
         <div class="bg-white rounded-xl shadow-lg p-12 border border-gray-200">
           <div class="text-center py-20">
             <div class="w-32 h-32 bg-yellow-100 rounded-full mx-auto mb-8 flex items-center justify-center">
