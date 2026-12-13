@@ -1,10 +1,5 @@
 /* App component styles */
 
-/* Smooth transitions for navbar */
-nav {
-  transition: all 0.3s ease-in-out;
-}
-
 /* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 8px;

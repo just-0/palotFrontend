@@ -10,6 +10,7 @@ import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 
 import { DatePipe } from '@angular/common';
 import { RegistroComponent } from './playa/registro/registro.component';
+import { ThemeToggleComponent } from '../../components/theme-toggle/theme-toggle.component';
 
 // Ya no necesitamos Angular Material para el slider
 
@@ -31,7 +32,8 @@ import { RegistroComponent } from './playa/registro/registro.component';
     NgbModule,
     FormsModule,
     ReactiveFormsModule,
-    
+    // Standalone; the playa screen has no main nav, so it renders its own toggle.
+    ThemeToggleComponent,
   ],
   providers: [
     DatePipe

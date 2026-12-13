@@ -66,10 +66,14 @@ html, body { height: 100%; }
   transform: scale(1);
 }
 
-/* Dark mode transitions: scoped to surfaces instead of a universal
-   selector — transitioning every element causes visible jank. */
-body, nav, main, .card-modern, .input-modern {
-  transition: background-color 0.3s ease, border-color 0.3s ease, color 0.3s ease;
+/* Theme switch: ThemeService puts this class on <html> for the duration of
+   the flip so nothing animates and no frame mixes light and dark colours.
+   Hover and focus transitions are untouched the rest of the time. */
+html.theme-switching,
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
 }
 
 /* Dark mode base styles */
@@ -944,12 +948,6 @@ html.dark button.btn-moto-manual:hover {
 .dark .bg-blue-500.btn-auto-manual,
 .dark .bg-green-500.btn-moto-manual {
   background-color: revert !important;
-}
-
-/* Anular transiciones que puedan estar causando el problema */
-.dark .btn-auto-manual,
-.dark .btn-moto-manual {
-  transition: all 0.2s ease !important;
 }
 
 /* Reglas de emergencia con especificidad máxima */
