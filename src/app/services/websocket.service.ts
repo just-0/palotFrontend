@@ -16,8 +16,8 @@ export interface VehicleDetectedEvent {
   timestamp: string;
 }
 
-/** A cashier corrected the plate of a vehicle that is still inside. */
-export interface VehiclePlateUpdatedEvent {
+/** A cashier corrected the plate of a vehicle inside, or discarded it. */
+export interface VehicleUpdatedEvent {
   type: 'auto' | 'moto';
   /** The updated Auto or Moto row. */
   vehicle: any;
@@ -142,16 +142,45 @@ export class WebSocketService {
   /**
    * A plate corrected on another screen of the same playa.
    */
-  onVehiclePlateUpdated(): Observable<VehiclePlateUpdatedEvent> {
+  onVehiclePlateUpdated(): Observable<VehicleUpdatedEvent> {
     return new Observable(observer => {
       if (!this.socket) {
         observer.error('WebSocket no conectado');
         return;
       }
-      this.socket.on('vehicle-plate-updated', (data: VehiclePlateUpdatedEvent) => observer.next(data));
+      this.socket.on('vehicle-plate-updated', (data: VehicleUpdatedEvent) => observer.next(data));
       return () => {
         if (this.socket) {
           this.socket.off('vehicle-plate-updated');
+        }
+      };
+    });
+  }
+
+  /**
+   * A wrong entry discarded on any screen of the same playa.
+   */
+  onVehicleDiscarded(): Observable<VehicleUpdatedEvent> {
+    return this.on('vehicle-discarded');
+  }
+
+  /**
+   * The playa was closed: at midnight, or by someone on any screen.
+   */
+  onPlayaClosed(): Observable<{ id_playa: number }> {
+    return this.on('playa-closed');
+  }
+
+  private on<T>(event: string): Observable<T> {
+    return new Observable(observer => {
+      if (!this.socket) {
+        observer.error('WebSocket no conectado');
+        return;
+      }
+      this.socket.on(event, (data: T) => observer.next(data));
+      return () => {
+        if (this.socket) {
+          this.socket.off(event);
         }
       };
     });

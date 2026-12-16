@@ -13,6 +13,8 @@ export interface Auto {
     placa_original?: string | null; // Placa antes de la primera corrección manual
     placa_editada_por?: string | null;
     placa_editada_en?: string | null;
+    descartado_por?: string | null; // Ingreso equivocado: quién lo descartó (cerrado sin cobro)
+    descartado_en?: string | null;
   }
 export interface Moto {
     id_moto: number;
@@ -29,4 +31,6 @@ export interface Moto {
     placa_original?: string | null; // Placa antes de la primera corrección manual
     placa_editada_por?: string | null;
     placa_editada_en?: string | null;
+    descartado_por?: string | null; // Ingreso equivocado: quién lo descartó (cerrado sin cobro)
+    descartado_en?: string | null;
   }

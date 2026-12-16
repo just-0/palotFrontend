@@ -155,69 +155,35 @@
               </div>
             </div>
 
-            <ng-container *ngIf="datosFiltrados() as rows">
-              <!-- Phones: stacked cards -->
-              <ul *ngIf="isCompact" class="space-y-3">
-                <li *ngFor="let item of rows; trackBy: trackVehicle"
-                  class="rounded-lg border border-gray-200 bg-gray-50 p-3">
-                  <ng-container
-                    *ngTemplateOutlet="vehicleCard; context: { $implicit: item, stay: stayOf(item), actions: lectorActions }">
-                  </ng-container>
-                </li>
-              </ul>
-
-              <!-- Tablets and up: table. One line per cell. -->
-              <div *ngIf="!isCompact" class="overflow-x-auto">
-                <table class="min-w-full divide-y divide-gray-200">
-                  <thead class="bg-gray-50">
-                    <tr>
-                      <th scope="col" class="vehicle-th">Placa</th>
-                      <th scope="col" class="vehicle-th">Ingreso</th>
-                      <th scope="col" class="vehicle-th">Monto</th>
-                      <th scope="col" class="vehicle-th">Estado</th>
-                      <th scope="col" class="vehicle-th">Acciones</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-gray-200 bg-white">
-                    <ng-container *ngFor="let item of rows; trackBy: trackVehicle">
-                      <tr *ngIf="stayOf(item) as stay" class="hover:bg-gray-50">
-                        <td class="vehicle-td vehicle-td-plate">
-                          <ng-container *ngTemplateOutlet="plateCellTpl; context: { $implicit: item }">
-                          </ng-container>
-                        </td>
-                        <td class="vehicle-td">
-                          <ng-container *ngTemplateOutlet="entryTpl; context: { $implicit: item }">
-                          </ng-container>
-                        </td>
-                        <td class="vehicle-td whitespace-nowrap">
-                          <ng-container *ngTemplateOutlet="amountTpl; context: { $implicit: item, stay: stay }">
-                          </ng-container>
-                        </td>
-                        <td class="vehicle-td">
-                          <ng-container *ngTemplateOutlet="statusTpl; context: { $implicit: item }"></ng-container>
-                        </td>
-                        <td class="vehicle-td">
-                          <div class="flex flex-wrap gap-2">
-                            <ng-container *ngTemplateOutlet="lectorActions; context: { $implicit: item }">
-                            </ng-container>
-                          </div>
-                        </td>
-                      </tr>
-                    </ng-container>
-                  </tbody>
-                </table>
-              </div>
+            <ng-container *ngIf="lectorRows() as lists">
+              <ng-container *ngIf="lists.hoy.length > 0">
+                <ng-container *ngTemplateOutlet="lectorList; context: { $implicit: lists.hoy }"></ng-container>
+              </ng-container>
 
               <!-- Empty state -->
-              <div *ngIf="rows.length === 0" class="flex flex-col items-center px-4 py-12 text-center">
+              <div *ngIf="lists.hoy.length === 0 && !(filtro && lists.anteriores.length > 0)"
+                class="flex flex-col items-center px-4 py-12 text-center">
                 <svg class="mb-4 h-14 w-14 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"
                   aria-hidden="true">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                     d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2">
                   </path>
                 </svg>
-                <p class="text-base font-medium text-gray-700">No hay registros disponibles</p>
+                <p class="text-base font-medium text-gray-700">{{ filtro ? 'No hay registros disponibles' : 'Aún no hay ingresos hoy' }}</p>
                 <p class="mt-1 text-sm text-gray-500">Los vehículos registrados aparecerán aquí</p>
+              </div>
+
+              <!-- Entered on an earlier day (see lectorRows). A search opens it. -->
+              <div *ngIf="lists.anteriores.length > 0" class="mt-4">
+                <button type="button" (click)="showAnteriores = !showAnteriores" class="btn-row btn-row-quiet w-full"
+                  [attr.aria-expanded]="showAnteriores || !!filtro">
+                  <i class="fa-solid" [ngClass]="showAnteriores || filtro ? 'fa-chevron-up' : 'fa-chevron-down'"
+                    aria-hidden="true"></i>
+                  <span>De días anteriores ({{ lists.anteriores.length }})</span>
+                </button>
+                <div *ngIf="showAnteriores || filtro" class="mt-3">
+                  <ng-container *ngTemplateOutlet="lectorList; context: { $implicit: lists.anteriores }"></ng-container>
+                </div>
               </div>
             </ng-container>
           </div>
@@ -334,7 +300,7 @@
               <!-- Count -->
               <p class="mt-4 text-sm tabular-nums text-gray-700">
                 Mostrando <span class="font-medium">{{ rows.length }}</span> de <span class="font-medium">{{
-                  datosFiltrados().length }}</span> registros
+                  placas.length }}</span> registros
               </p>
             </ng-container>
           </div>
@@ -358,7 +324,7 @@
                 <div class="h-12 flex items-center">
                   <p
                     class="text-3xl font-bold text-gray-900 hidden-number transition-all duration-500 whitespace-nowrap">
-                    {{ datosFiltrados().length }}
+                    {{ contarVehiculos() }}
                   </p>
                 </div>
               </div>
@@ -676,6 +642,61 @@
 <!-- Shared row pieces: the table (md and up) and the stacked cards (phones)
      render the same plate, amount, status and actions. -->
 
+<!-- Vehicles of the plate reader: today's, and those of earlier days -->
+<ng-template #lectorList let-rows>
+  <!-- Phones: stacked cards -->
+  <ul *ngIf="isCompact" class="space-y-3">
+    <li *ngFor="let item of rows; trackBy: trackVehicle"
+      class="rounded-lg border border-gray-200 bg-gray-50 p-3">
+      <ng-container
+        *ngTemplateOutlet="vehicleCard; context: { $implicit: item, stay: stayOf(item), actions: lectorActions }">
+      </ng-container>
+    </li>
+  </ul>
+
+  <!-- Tablets and up: table. One line per cell. -->
+  <div *ngIf="!isCompact" class="overflow-x-auto">
+    <table class="min-w-full divide-y divide-gray-200">
+      <thead class="bg-gray-50">
+        <tr>
+          <th scope="col" class="vehicle-th">Placa</th>
+          <th scope="col" class="vehicle-th">Ingreso</th>
+          <th scope="col" class="vehicle-th">Monto</th>
+          <th scope="col" class="vehicle-th">Estado</th>
+          <th scope="col" class="vehicle-th">Acciones</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-200 bg-white">
+        <ng-container *ngFor="let item of rows; trackBy: trackVehicle">
+          <tr *ngIf="stayOf(item) as stay" class="hover:bg-gray-50">
+            <td class="vehicle-td vehicle-td-plate">
+              <ng-container *ngTemplateOutlet="plateCellTpl; context: { $implicit: item }">
+              </ng-container>
+            </td>
+            <td class="vehicle-td">
+              <ng-container *ngTemplateOutlet="entryTpl; context: { $implicit: item }">
+              </ng-container>
+            </td>
+            <td class="vehicle-td whitespace-nowrap">
+              <ng-container *ngTemplateOutlet="amountTpl; context: { $implicit: item, stay: stay }">
+              </ng-container>
+            </td>
+            <td class="vehicle-td">
+              <ng-container *ngTemplateOutlet="statusTpl; context: { $implicit: item }"></ng-container>
+            </td>
+            <td class="vehicle-td">
+              <div class="flex flex-wrap gap-2">
+                <ng-container *ngTemplateOutlet="lectorActions; context: { $implicit: item }">
+                </ng-container>
+              </div>
+            </td>
+          </tr>
+        </ng-container>
+      </tbody>
+    </table>
+  </div>
+</ng-template>
+
 <!-- Plate with its recognition badges. While the vehicle is inside the plate
      is a button: it turns into an input (Enter or leaving it saves, Esc
      cancels) so a camera misread can be fixed in place. -->
@@ -723,10 +744,9 @@
     class="mt-2 max-h-12 max-w-[6rem] rounded-md shadow-md" />
 </ng-template>
 
-<!-- Entry time only, whatever day the vehicle entered: the time parked,
-     under the amount, tells how long ago that was. -->
+<!-- Entry time, with its day when the vehicle did not enter today -->
 <ng-template #entryTpl let-item>
-  <span class="whitespace-nowrap font-medium tabular-nums text-gray-900">{{ formatHora(item.hora_entrada) }}</span>
+  <span class="whitespace-nowrap font-medium tabular-nums text-gray-900">{{ formatDiaHora(item.hora_entrada) }}</span>
 </ng-template>
 
 <!-- Amount: what the server charged once paid; before that, an estimate.
@@ -741,7 +761,9 @@
       <span *ngIf="item.state != 2" class="amount amount-estimate">Abonado</span>
     </ng-container>
     <ng-template #chargedAmount>
-      <span *ngIf="item.state == 2" class="amount amount-paid">S/. {{ item.total_pagar ?? '-' }}</span>
+      <span *ngIf="isDiscarded(item)" class="amount amount-estimate" title="Sin cobro: descartado"><span
+          class="sr-only">Sin cobro</span><span aria-hidden="true">—</span></span>
+      <span *ngIf="item.state == 2 && !isDiscarded(item)" class="amount amount-paid">S/. {{ item.total_pagar ?? '-' }}</span>
       <span *ngIf="item.state != 2" class="amount amount-estimate" title="Monto estimado"><span class="sr-only">Monto
           estimado: </span>≈ S/. {{ stay.estimate }}</span>
     </ng-template>
@@ -754,13 +776,18 @@
 </ng-template>
 
 <!-- Status: 0 = no ticket, 1 = entry ticket printed, 2 = closed. Text only.
-     "Abonado" replaces all three when an abono covers the vehicle. -->
+     "Abonado" replaces all three when an abono covers the vehicle, and
+     "Descartado" (a wrong entry) says who removed it and when. -->
 <ng-template #statusTpl let-item>
   <span *ngIf="isAbonado(item); else regularStatus" class="pill pill-status pill-ok">Abonado</span>
   <ng-template #regularStatus>
     <span *ngIf="item.state === 0" class="pill pill-status pill-neutral">Sin ticket</span>
     <span *ngIf="item.state === 1" class="pill pill-status pill-pending">Pendiente</span>
-    <span *ngIf="item.state === 2" class="pill pill-status pill-paid">Pagado</span>
+    <span *ngIf="item.state === 2 && !isDiscarded(item)" class="pill pill-status pill-paid">Pagado</span>
+    <span *ngIf="isDiscarded(item)" class="amount-cell">
+      <span class="pill pill-status pill-neutral">Descartado</span>
+      <span class="stay-duration discard-note">por {{ item.descartado_por }}, {{ formatDiaHora(item.descartado_en) }}</span>
+    </span>
   </ng-template>
 </ng-template>
 
@@ -828,6 +855,23 @@
     </button>
   </ng-container>
 
+  <!-- A wrong entry: removed with no charge. Asks first, like "Anular". -->
+  <ng-container *ngIf="canDiscard(item)">
+    <button *ngIf="confirmingDiscardId !== trackVehicle(0, item)" type="button" (click)="askDiscard(item)"
+      class="btn-row btn-row-quiet" title="Quitar un ingreso equivocado, sin cobro">
+      <i class="fa-solid fa-ban" aria-hidden="true"></i>
+      <span>Descartar</span>
+    </button>
+    <ng-container *ngIf="confirmingDiscardId === trackVehicle(0, item)">
+      <button type="button" (click)="discard(item)" class="btn-row btn-row-danger" [disabled]="discardingId !== null">
+        <span>Sí, descartar</span>
+      </button>
+      <button type="button" (click)="dismissDiscard()" class="btn-row btn-row-quiet">
+        <span>No</span>
+      </button>
+    </ng-container>
+  </ng-container>
+
   <!-- A stay closed by an abono has no sale ticket, boleta or factura -->
   <span *ngIf="item.state === 2 && item.id_abono" class="self-center text-sm text-gray-400">Sin acciones</span>
 
@@ -858,12 +902,12 @@
 
 <!-- Row actions of the daily log -->
 <ng-template #registroActions let-item>
-  <button *ngIf="item.state === 2 && !item.id_abono" type="button" (click)="printTicket(item, item.state)"
+  <button *ngIf="item.state === 2 && !item.id_abono && !isDiscarded(item)" type="button" (click)="printTicket(item, item.state)"
     class="btn-row btn-row-quiet" title="Imprimir ticket de venta">
     <i class="fa-solid fa-print" aria-hidden="true"></i>
     <span>Ticket de venta</span>
   </button>
-  <span *ngIf="item.state === 0 || item.state === 1 || item.id_abono" class="self-center text-sm text-gray-400">Sin
+  <span *ngIf="item.state !== 2 || item.id_abono || isDiscarded(item)" class="self-center text-sm text-gray-400">Sin
     acciones</span>
 </ng-template>
 

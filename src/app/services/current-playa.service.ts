@@ -140,6 +140,18 @@ export class CurrentPlayaService implements OnInit{
     );
   }
 
+  // Removes a wrong entry of a vehicle still inside, with no charge. Answers
+  // with the row: who discarded it and when stay on record.
+  public discardVehicle(vehicle: any): Observable<Auto | Moto> {
+    const path = vehicle.id_moto
+      ? `motos/${vehicle.id_moto}`
+      : `autos/${vehicle.id_auto}`;
+    return this._httpClient.post<Auto | Moto>(
+      `${this.baseURL}/${path}/descartar`,
+      {}
+    );
+  }
+
   // Abonos (subscriber passes) of a playa: non-cancelled ones, newest first.
   public getAbonos(idPlaya: number): Observable<Abono[]> {
     return this._httpClient.get<Abono[]>(`${this.baseURL}/playas/${idPlaya}/abonos`);

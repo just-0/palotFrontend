@@ -431,6 +431,12 @@
   color: theme('colors.slate.400');
 }
 
+/* "por Ana, 10:32 AM" under "Descartado": wraps when the name is long. */
+.discard-note {
+  margin-top: 0.25rem;
+  white-space: normal;
+}
+
 /* Amounts */
 .amount {
   @apply whitespace-nowrap text-base tabular-nums;

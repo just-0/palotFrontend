@@ -3,6 +3,9 @@
 
   <!-- Welcome Section -->
   <div class="max-w-[1400px] mx-auto px-6 lg:px-12 py-8 lg:py-10">
+    <p *ngIf="notice" role="status"
+      class="mb-8 rounded-lg border border-orange-300 bg-orange-100 px-5 py-4 text-lg font-semibold text-orange-900 dark:border-orange-700 dark:text-orange-200">
+      {{ notice }}</p>
     <div class="mb-10">
       <h1 class="font-display text-3xl lg:text-5xl font-bold tracking-tight text-gray-900 dark:text-white mb-2 transition-colors duration-300">Hola,
         {{ currentUser?.nombre || 'Usuario' }}</h1>

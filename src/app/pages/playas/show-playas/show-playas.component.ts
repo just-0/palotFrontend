@@ -9,6 +9,7 @@ import { LoginService } from '../../../services/login.service';
 import { environment } from '../../../../environments/environment';
 import { Observable, of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
+import { limaDay } from '../../../utils/lima-day';
 
 const PLAYA_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const PLAYA_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
@@ -23,6 +24,8 @@ export class ShowPlayasComponent implements OnInit {
   playas: any[] = []; // Array para almacenar los datos de las playas
   selectedPlaya: any = null;
   isLoadingPlayas = true; // Estado de carga de playas
+  /** Why the cashier was sent here (the day was closed); empty otherwise. */
+  notice = '';
   
   // Modal para crear/editar playa
   showPlayaModal = false;
@@ -51,6 +54,12 @@ export class ShowPlayasComponent implements OnInit {
     private http: HttpClient,
     private loginService: LoginService
   ) {
+    // Only for the navigation that brought it, not when coming "back" here.
+    const navigation = this.router.getCurrentNavigation();
+    if (navigation?.trigger === 'imperative') {
+      this.notice = navigation.extras.state?.['notice'] ?? '';
+    }
+
     this.playaForm = this.fb.group({
       nombre: ['', Validators.required],
       direccion: [''],
@@ -427,15 +436,22 @@ export class ShowPlayasComponent implements OnInit {
     return this.playas.filter(playa => playa.estado === 'abierto').length;
   }
 
+  /** Opened and closed earlier today; on another day it is started anew. */
+  private wasOpenToday(playa: any): boolean {
+    return (
+      !!playa.horaCerrado && limaDay(playa.horaAbierto) === limaDay(Date.now())
+    );
+  }
+
   // Determinar el texto del botón según el estado de la playa
   getPlayaButtonText(playa: any): string {
     if (playa.estado === 'abierto') {
       return 'Ir a Playa';
-    } else if (playa.horaAbierto && playa.horaCerrado) {
-      // Si ya fue abierta y cerrada antes
+    } else if (this.wasOpenToday(playa)) {
+      // Si ya fue abierta y cerrada hoy
       return 'Volver a Abrir';
     } else {
-      // Primera vez o nunca abierta
+      // Primera vez en el día
       return 'Iniciar Playa';
     }
   }
@@ -444,7 +460,7 @@ export class ShowPlayasComponent implements OnInit {
   getPlayaButtonClass(playa: any): string {
     if (playa.estado === 'abierto') {
       return 'w-full bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white font-semibold py-3 px-4 rounded-lg transition-all duration-300 transform hover:scale-105 shadow-lg hover:shadow-xl';
-    } else if (playa.horaAbierto && playa.horaCerrado) {
+    } else if (this.wasOpenToday(playa)) {
       return 'w-full bg-gradient-to-r from-orange-500 to-amber-600 hover:from-orange-600 hover:to-amber-700 text-white font-semibold py-3 px-4 rounded-lg transition-all duration-300 transform hover:scale-105 shadow-lg hover:shadow-xl';
     } else {
       return 'w-full bg-blue-700 hover:bg-blue-800 text-white font-semibold py-3 px-4 rounded-lg transition-all duration-300 transform hover:scale-105 shadow-lg hover:shadow-xl';
@@ -455,7 +471,7 @@ export class ShowPlayasComponent implements OnInit {
   getPlayaButtonIcon(playa: any): string {
     if (playa.estado === 'abierto') {
       return 'M13 10V3L4 14h7v7l9-11h-7z'; // Icono de ir/entrar
-    } else if (playa.horaAbierto && playa.horaCerrado) {
+    } else if (this.wasOpenToday(playa)) {
       return 'M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15'; // Icono de reiniciar
     } else {
       return 'M13 10V3L4 14h7v7l9-11h-7z'; // Icono de iniciar

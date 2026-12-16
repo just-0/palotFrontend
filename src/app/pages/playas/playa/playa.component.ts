@@ -40,6 +40,7 @@ import {
 } from '../../../utils/plate';
 import { TicketCode, parseTicketCode } from '../../../utils/ticket-code';
 import { ScanDetector } from '../../../utils/scan-detector';
+import { LIMA_OFFSET, limaDay } from '../../../utils/lima-day';
 
 interface Tab {
   name: string;
@@ -178,6 +179,21 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
   private fieldBeforeDialog: HTMLInputElement | null = null;
   @ViewChild('ticketDialog') private ticketDialog?: ElementRef<HTMLElement>;
 
+  // "Descartar" (a wrong entry) takes two clicks, like "Anular" on an abono.
+  /** Row whose "Descartar" is waiting for its confirmation click. */
+  confirmingDiscardId: string | null = null;
+  discardingId: string | null = null;
+  private discardAskedAt = 0;
+
+  /** Today in Lima; moves on at midnight with the page open. */
+  private today = limaDay(Date.now());
+  /** "De días anteriores" is folded until the cashier opens it. */
+  showAnteriores = false;
+
+  /** The playa is closed, so this screen is leaving (see leaveClosedPlaya). */
+  private playaClosed = false;
+  private chargesInFlight = 0;
+
   // Sistema de notificaciones mejorado
   notifications: Notification[] = [];
   private notificationIdCounter = 0;
@@ -267,6 +283,7 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
     this.applyBillingVisibility();
     this.refreshPlayaConfig();
     document.addEventListener('visibilitychange', this.onVisibilityChange);
+    window.addEventListener('focus', this.onWindowFocus);
     // Outside the zone: an ordinary key must not cost a change detection.
     this.ngZone.runOutsideAngular(() =>
       document.addEventListener('keydown', this.onDocumentKeydown, true)
@@ -276,6 +293,11 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
     this.subscription.add(
       interval(1000).subscribe(() => {
         this.fechaHora = new Date();
+        const day = limaDay(this.fechaHora);
+        if (day !== this.today) {
+          this.today = day;
+          this.loadVehicleData();
+        }
       })
     );
 
@@ -321,6 +343,7 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
       this.onAbonosCompactChange
     );
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    window.removeEventListener('focus', this.onWindowFocus);
     document.removeEventListener('keydown', this.onDocumentKeydown, true);
 
     // Desconectar WebSocket al salir del componente
@@ -338,10 +361,16 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
     }
   };
 
+  private onWindowFocus = (): void => {
+    this.ngZone.run(() => this.refreshPlayaConfig());
+  };
+
   /**
    * The playa kept in localStorage is a snapshot taken when the cashier
    * entered. Fares, tolerance and billing can be changed by an admin
    * afterwards, so the screen re-reads them instead of trusting the snapshot.
+   * It is also how the screen learns that the playa was closed when it missed
+   * the event, with the computer asleep or offline.
    * A failed request keeps the snapshot: the server still has the last word
    * on what gets charged.
    */
@@ -364,8 +393,27 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
           this.applyBillingVisibility();
           // Estimates are cached per tick; a new fare must not wait a minute.
           this.estimateNow = Date.now();
+
+          if (fresh.estado === 'cerrado') this.onPlayaClosed();
         })
     );
+  }
+
+  private onPlayaClosed(): void {
+    // This very screen is closing it, and says so itself (cerrarPlaya).
+    if (this.isCerrandoPlaya) return;
+    this.playaClosed = true;
+    this.leaveClosedPlaya();
+  }
+
+  /** Back to the main screen, once no charge is waiting for its answer. */
+  private leaveClosedPlaya(): void {
+    if (!this.playaClosed || this.chargesInFlight > 0) return;
+    if (this.subscription.closed) return; // the cashier already left
+    this.currentPlayaService.clearCurrentPlaya();
+    this.router.navigate(['/playas'], {
+      state: { notice: 'El día se cerró. Inicia la playa para continuar.' },
+    });
   }
 
   private applyBillingVisibility(): void {
@@ -487,6 +535,8 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
           this.showNotification(errorMessage, 'error');
           this.isCerrandoPlaya = false;
           this.slidePosition = 0;
+          // It may be closed already (midnight, another screen).
+          this.refreshPlayaConfig();
         },
       });
   }
@@ -762,21 +812,22 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
     return `${minutes} min`;
   }
 
-  // Filtrar datos para la tabla
-  datosFiltrados() {
+  /** Vehicles that match the search, without the discarded ones. */
+  private datosFiltrados(): any[] {
     const datosOrdenados = this.placas.sort((a, b) => {
       const fechaA = a.hora_entrada ? new Date(a.hora_entrada).getTime() : 0;
       const fechaB = b.hora_entrada ? new Date(b.hora_entrada).getTime() : 0;
       return fechaB - fechaA;
     });
 
+    const vehiculos = datosOrdenados.filter((item) => !this.isDiscarded(item));
     if (!this.filtro) {
-      return datosOrdenados;
+      return vehiculos;
     }
 
     // The plate is matched by its key: "v1s-209", "V1S209" and "v1s 209"
     // all find the same row.
-    return datosOrdenados.filter(
+    return vehiculos.filter(
       (item) =>
         plateMatches(item.placa, this.filtro) ||
         item.hora_entrada?.includes(this.filtro) ||
@@ -785,9 +836,33 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
     );
   }
 
+  /**
+   * The plate reader's two lists: entered today, and the rest. The rest are
+   * vehicles still inside since an earlier day, plus those of them that left
+   * today: a row must not vanish under the cashier who just charged it.
+   */
+  lectorRows(): { hoy: any[]; anteriores: any[] } {
+    const hoy: any[] = [];
+    const anteriores: any[] = [];
+    for (const item of this.datosFiltrados()) {
+      const list = limaDay(item.hora_entrada) < this.today ? anteriores : hoy;
+      list.push(item);
+    }
+    return { hoy, anteriores };
+  }
+
   // Formatear hora para mostrar en la tabla
   formatHora(date: string | undefined): string {
-    return this.datePipe.transform(date, 'hh:mm a') || '';
+    return this.datePipe.transform(date, 'hh:mm a', LIMA_OFFSET) || '';
+  }
+
+  /** The time, with its day when that is not today: "Ayer 08:37 PM". */
+  formatDiaHora(date: string): string {
+    const hora = this.formatHora(date);
+    const day = limaDay(date);
+    if (!hora || day === this.today) return hora;
+    if (day === limaDay(this.fechaHora, -1)) return `Ayer ${hora}`;
+    return `${this.datePipe.transform(date, 'dd/MM', LIMA_OFFSET)} ${hora}`;
   }
 
   // Formatear fecha en español manualmente
@@ -832,6 +907,83 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private isInside(item: any): boolean {
     return !!item && !item.hora_salida && item.state !== 2;
+  }
+
+  /** A wrong entry removed by a cashier: closed, but not a charge. */
+  isDiscarded(item: any): boolean {
+    return !!item?.descartado_en;
+  }
+
+  // ----- Discard a wrong entry -----
+
+  canDiscard(item: any): boolean {
+    return this.isInside(item);
+  }
+
+  askDiscard(item: any): void {
+    this.confirmingDiscardId = this.trackVehicle(0, item);
+    this.discardAskedAt = Date.now();
+  }
+
+  dismissDiscard(): void {
+    this.confirmingDiscardId = null;
+  }
+
+  discard(item: any): void {
+    if (this.discardingId !== null) return;
+    // The confirmation appears under the pointer: a double click on
+    // "Descartar" must not confirm it, because it cannot be undone.
+    if (Date.now() - this.discardAskedAt < 500) return;
+
+    this.discardingId = this.trackVehicle(0, item);
+    this.currentPlayaService
+      .discardVehicle(item)
+      .pipe(
+        finalize(() => {
+          this.discardingId = null;
+          this.confirmingDiscardId = null;
+        })
+      )
+      .subscribe({
+        next: (updated: any) => {
+          this.applyDiscard(updated);
+          this.showNotification(
+            `Vehículo ${this.plateOf(updated)} descartado`,
+            'success'
+          );
+        },
+        error: (error: any) => {
+          // 409: charged or discarded meanwhile on another screen.
+          const closed = error?.status === 409;
+          this.showNotification(
+            closed && error.error?.message
+              ? error.error.message
+              : 'Error al descartar el vehículo',
+            'error'
+          );
+          if (closed) this.loadVehicleData();
+        },
+      });
+  }
+
+  /** Takes a discarded vehicle off the list, here or from another screen. */
+  private applyDiscard(updated: any): void {
+    const row = this.placas.find((p) => this.isSameVehicle(p, updated));
+    if (!row) return;
+    row.state = updated.state;
+    row.hora_salida = updated.hora_salida;
+    row.descartado_por = updated.descartado_por;
+    row.descartado_en = updated.descartado_en;
+
+    // Nothing left to charge. A charge already sent gets its own answer.
+    if (this.scannedVehicle === row && !this.isChargingScanned()) {
+      this.closeTicketDialog();
+      this.showNotification(this.discardedText(row), 'info');
+    }
+  }
+
+  private discardedText(item: any): string {
+    return `Vehículo descartado: ${this.plateOf(item)}`;
   }
 
   startPlateEdit(item: any): void {
@@ -1006,7 +1158,13 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   contarVehiculosFinalizados(): number {
-    return this.placas.filter((item) => item.state === 2).length;
+    return this.placas.filter(
+      (item) => item.state === 2 && !this.isDiscarded(item)
+    ).length;
+  }
+
+  contarVehiculos(): number {
+    return this.placas.filter((item) => !this.isDiscarded(item)).length;
   }
 
   // Método para reimprimir documentos (ticket, boleta o factura)
@@ -1024,11 +1182,8 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private setupWebSocket(): void {
-    if (!this.hasCameraConfigured()) {
-      return;
-    }
-
-    // Conectar al WebSocket
+    // With or without a camera: the other screens of the playa also send
+    // events (closed, plate corrected, vehicle discarded).
     this.webSocketService.connect();
 
     // Unirse a la sala de la playa actual
@@ -1063,6 +1218,28 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
       })
     );
 
+    // A wrong entry discarded on another screen of this playa.
+    this.subscription.add(
+      this.webSocketService.onVehicleDiscarded().subscribe({
+        next: (event) => {
+          if (event?.vehicle?.id_playa === this.Playa.id_playa) {
+            this.applyDiscard(event.vehicle);
+          }
+        },
+        error: () => {},
+      })
+    );
+
+    // Closed at midnight or on another screen.
+    this.subscription.add(
+      this.webSocketService.onPlayaClosed().subscribe({
+        next: (event) => {
+          if (event?.id_playa === this.Playa.id_playa) this.onPlayaClosed();
+        },
+        error: () => {},
+      })
+    );
+
     // La foto de la placa llega un momento después del alta: actualizar la fila.
     this.subscription.add(
       this.webSocketService.onVehicleImageUpdated().subscribe({
@@ -1074,16 +1251,13 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
       })
     );
 
-    // Monitorear estado de conexión
+    // Events sent while this screen was offline or asleep are lost: after each
+    // (re)connection, ask for the playa and its vehicles again.
     this.subscription.add(
-      this.webSocketService.getConnectionStatus().subscribe({
-        next: (connected: boolean) => {
-          if (connected) {
-            console.log('WebSocket conectado');
-          } else {
-            console.log('WebSocket desconectado');
-          }
-        },
+      this.webSocketService.getConnectionStatus().subscribe((connected) => {
+        if (!connected) return;
+        this.refreshPlayaConfig();
+        this.loadVehicleData();
       })
     );
   }
@@ -1223,7 +1397,13 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
         );
 
     let answered = false;
-    paymentObservable.pipe(finalize(() => onSettled?.(answered))).subscribe({
+    this.chargesInFlight += 1;
+    const settled = () => {
+      onSettled?.(answered);
+      this.chargesInFlight -= 1;
+      this.leaveClosedPlaya();
+    };
+    paymentObservable.pipe(finalize(settled)).subscribe({
       next: (response: any) => {
         answered = true;
         const index = this.placas.findIndex((p) => this.isSameVehicle(p, item));
@@ -1294,6 +1474,11 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
       },
       error: (error: any) => {
         console.error('Error al procesar pago:', error);
+        if (error?.error?.code === 'VEHICLE_DISCARDED') {
+          this.showNotification(error.error.message, 'error');
+          this.loadVehicleData();
+          return;
+        }
         this.showNotification('Error al procesar el pago', 'error');
       },
     });
@@ -1407,7 +1592,7 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
     }
     this.showNotification(
       loaded
-        ? 'No se encontró el vehículo de este ticket. Puede haberse cobrado otro día.'
+        ? 'No se encontró el vehículo de este ticket. Puede haberse cobrado o descartado otro día.'
         : 'No se pudo buscar el ticket: revisa la conexión y escanéalo otra vez',
       'error'
     );
@@ -1415,6 +1600,12 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private showTicketVehicle(vehicle: any): void {
+    if (this.isDiscarded(vehicle)) {
+      this.showNotification(this.discardedText(vehicle), 'error');
+      this.restoreFocusAfterDialog();
+      return;
+    }
+
     if (!this.isInside(vehicle)) {
       // A stay covered by an abono was closed without paying anything.
       const estado = vehicle.id_abono ? 'Salida ya registrada' : 'Ya pagado';
