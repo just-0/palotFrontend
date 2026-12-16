@@ -2,6 +2,7 @@ import { Component, inject } from '@angular/core';
 import { OnInit } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { CurrentPlayaService } from '../../../../services/current-playa.service';
+import { plateMatches } from '../../../../utils/plate';
 @Component({
     selector: 'app-registro',
     templateUrl: './registro.component.html',
@@ -36,7 +37,8 @@ export class RegistroComponent implements OnInit {
   public datosFiltrados() {
     // Filtrar los datos según el filtro proporcionado
     const datosFiltrados = this.boletas.filter(item => 
-      item.placa?.toLowerCase().includes(this.filtro.toLowerCase()) || 
+      !this.filtro ||
+      plateMatches(item.placa, this.filtro) ||
       this.formatHora(item.hora_entrada).includes(this.filtro) ||
       item.id.toString().includes(this.filtro)
     );

@@ -204,6 +204,24 @@
   background-color: theme('colors.gray.100');
 }
 
+.btn-row-danger {
+  background-color: theme('colors.red.600');
+  color: #fff;
+}
+
+.btn-row-danger:hover {
+  background-color: theme('colors.red.700');
+}
+
+.btn-row:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+:host-context(.dark) .btn-row-danger:hover {
+  background-color: theme('colors.red.500');
+}
+
 :host-context(.dark) .btn-row-primary:hover {
   background-color: theme('colors.blue.500');
 }
@@ -248,6 +266,13 @@
   @apply px-2 py-3 align-middle text-base lg:px-4;
 }
 
+/* Holder name of an abono: one line, cut with an ellipsis when it is long
+   (the full name is in the cell's title). */
+.abono-td-name {
+  @apply truncate;
+  max-width: 16rem;
+}
+
 /* The global dark overrides only reach utility classes written in the
    template, so the header text sets its own dark colour. */
 :host-context(.dark) .vehicle-th {
@@ -282,6 +307,123 @@
 
 :host-context(.dark) .plate {
   color: theme('colors.blue.300');
+}
+
+/* Editable plate (vehicle still inside): a real button that looks like the
+   plate. The dashed underline on hover and the focus ring say it can be
+   edited; there is no icon in every row. The target stays finger-sized. */
+.plate-edit {
+  @apply inline-flex items-center rounded-md px-2;
+  min-height: 40px;
+  /* Same box as the input that replaces it, so nothing moves. The negative
+     margin takes back padding and border: the text stays on the column's
+     left edge, in line with the plain plates of closed stays. */
+  border: 2px solid transparent;
+  margin: -0.25rem calc(-0.5rem - 2px);
+  cursor: text;
+  text-decoration: underline dashed transparent 1px;
+  text-underline-offset: 5px;
+  transition: background-color 0.15s ease, text-decoration-color 0.15s ease, opacity 0.15s ease;
+}
+
+.plate-edit:hover {
+  background-color: theme('colors.blue.50');
+  text-decoration-color: currentColor;
+}
+
+.plate-edit:focus-visible {
+  outline: 2px solid theme('colors.blue.600');
+  outline-offset: 2px;
+}
+
+/* The input's own border is its focus mark; a soft halo instead of a second
+   hard line around it. */
+.plate-input:focus,
+.plate-input:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px theme('colors.blue.200');
+}
+
+/* On its way to the server: the new plate, dimmed and pulsing. */
+.plate-edit.is-saving {
+  cursor: progress;
+  opacity: 0.55;
+  animation: pulse 1.2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+/* Input and hidden sizer share one grid cell: the sizer gives the width. */
+.plate-input-wrap {
+  display: inline-grid;
+  margin: -0.25rem calc(-0.5rem - 2px);
+}
+
+.plate-input-wrap > * {
+  grid-area: 1 / 1;
+}
+
+.plate-input-sizer {
+  @apply px-2;
+  visibility: hidden;
+  white-space: pre;
+  min-width: 5rem;
+  border: 2px solid transparent;
+}
+
+.plate-input {
+  @apply rounded-md px-2 uppercase;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  background-color: #fff;
+  border: 2px solid theme('colors.blue.600');
+}
+
+:host-context(.dark) .plate-edit:hover {
+  background-color: theme('colors.slate.600');
+}
+
+:host-context(.dark) .plate-edit:focus-visible {
+  outline-color: theme('colors.blue.300');
+}
+
+/* styles.css repaints every `.dark input` (and its focus state, in default
+   blue) with !important; these have to answer in kind to keep the brand. */
+:host-context(.dark) .plate-input,
+:host-context(.dark) .plate-input:focus {
+  background-color: theme('colors.slate.900') !important;
+  border-color: theme('colors.blue.400') !important;
+  color: theme('colors.blue.200') !important;
+}
+
+:host-context(.dark) .plate-input:focus,
+:host-context(.dark) .plate-input:focus-visible {
+  box-shadow: 0 0 0 3px theme('colors.blue.800') !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plate-edit.is-saving {
+    animation: none;
+  }
+}
+
+/* Amount cell: the amount and, under it, the time parked. Left-aligned in
+   the table; in a card it sits on the right edge. */
+.amount-cell {
+  @apply inline-flex flex-col items-start;
+  line-height: 1.25;
+}
+
+.ml-auto > .amount-cell {
+  align-items: flex-end;
+}
+
+.stay-duration {
+  @apply whitespace-nowrap text-xs tabular-nums;
+  color: theme('colors.gray.500');
+}
+
+:host-context(.dark) .stay-duration {
+  color: theme('colors.slate.400');
 }
 
 /* Amounts */

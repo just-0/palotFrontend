@@ -85,7 +85,7 @@
                   placa</label>
                 <input id="placa-manual" type="text" placeholder="Ej: ABC-123" autocomplete="off"
                   autocapitalize="characters" spellcheck="false" [(ngModel)]="placaManual"
-                  (input)="onPlacaInput($event)"
+                  (input)="onPlacaInput($event)" (blur)="onPlacaBlur()"
                   class="h-12 w-full rounded-lg border-2 border-gray-300 px-4 text-lg font-bold uppercase tracking-wide focus:border-blue-500 focus:ring-2 focus:ring-blue-500 xl:h-14">
               </div>
 
@@ -171,7 +171,7 @@
                           </ng-container>
                         </td>
                         <td class="vehicle-td">
-                          <ng-container *ngTemplateOutlet="entryTpl; context: { $implicit: item, stay: stay }">
+                          <ng-container *ngTemplateOutlet="entryTpl; context: { $implicit: item }">
                           </ng-container>
                         </td>
                         <td class="vehicle-td whitespace-nowrap">
@@ -277,7 +277,7 @@
                           </ng-container>
                         </td>
                         <td class="vehicle-td">
-                          <ng-container *ngTemplateOutlet="entryTpl; context: { $implicit: item, stay: stay }">
+                          <ng-container *ngTemplateOutlet="entryTpl; context: { $implicit: item }">
                           </ng-container>
                         </td>
                         <td class="vehicle-td whitespace-nowrap tabular-nums text-gray-700">
@@ -420,8 +420,217 @@
         </div>
       </div>
 
+      <!-- Abonados: subscriber passes of this playa -->
+      <div *ngIf="activeTab === ABONOS_TAB" class="space-y-4 sm:space-y-6">
+
+        <!-- New abono. It sits above the list at every width: the list has
+             eight columns and needs the whole row. -->
+        <section class="rounded-xl border border-gray-200 bg-white shadow-lg" aria-labelledby="abono-nuevo-title">
+          <form class="p-4 sm:p-5 lg:p-6" (ngSubmit)="submitAbono()" novalidate>
+            <h2 id="abono-nuevo-title"
+              class="flex items-center gap-2 whitespace-nowrap text-lg font-bold text-gray-900 sm:text-xl">
+              <svg class="h-5 w-5 shrink-0 text-blue-600 sm:h-6 sm:w-6" fill="none" stroke="currentColor"
+                viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z"></path>
+              </svg>
+              <span>Nuevo abono</span>
+            </h2>
+
+            <div class="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+              <div>
+                <label for="abono-placa" class="mb-1.5 block text-sm font-medium text-gray-700">Placa</label>
+                <input id="abono-placa" name="abonoPlaca" type="text" placeholder="Ej: ABC-123" autocomplete="off"
+                  autocapitalize="characters" spellcheck="false" [(ngModel)]="abonoForm.placa"
+                  (input)="onAbonoPlacaInput($event)" (blur)="onAbonoPlacaBlur()"
+                  class="h-12 w-full rounded-lg border-2 border-gray-300 px-4 text-lg font-bold uppercase tracking-wide focus:border-blue-500 focus:ring-2 focus:ring-blue-500">
+              </div>
+
+              <div role="group" aria-labelledby="abono-vehiculo-label">
+                <span id="abono-vehiculo-label" class="mb-1.5 block text-sm font-medium text-gray-700">Vehículo</span>
+                <div class="grid grid-cols-2 gap-2">
+                  <button type="button" (click)="setAbonoVehiculo('auto')" class="btn-row"
+                    [class.btn-row-primary]="abonoForm.vehiculo === 'auto'"
+                    [class.btn-row-quiet]="abonoForm.vehiculo !== 'auto'"
+                    [attr.aria-pressed]="abonoForm.vehiculo === 'auto'">Auto</button>
+                  <button type="button" (click)="setAbonoVehiculo('moto')" class="btn-row"
+                    [class.btn-row-primary]="abonoForm.vehiculo === 'moto'"
+                    [class.btn-row-quiet]="abonoForm.vehiculo !== 'moto'"
+                    [attr.aria-pressed]="abonoForm.vehiculo === 'moto'">Moto</button>
+                </div>
+              </div>
+
+              <div class="md:col-span-2 xl:col-span-3" role="group" aria-labelledby="abono-tipo-label">
+                <span id="abono-tipo-label" class="mb-1.5 block text-sm font-medium text-gray-700">Tipo de abono</span>
+                <div class="grid grid-cols-2 gap-2 md:grid-cols-4">
+                  <button *ngFor="let tipo of abonoTipos" type="button" (click)="setAbonoTipo(tipo.value)"
+                    class="btn-row" [class.btn-row-primary]="abonoForm.tipo === tipo.value"
+                    [class.btn-row-quiet]="abonoForm.tipo !== tipo.value"
+                    [attr.aria-pressed]="abonoForm.tipo === tipo.value">{{ tipo.label }}</button>
+                </div>
+              </div>
+
+              <div>
+                <label for="abono-nombre" class="mb-1.5 block text-sm font-medium text-gray-700">Titular</label>
+                <input id="abono-nombre" name="abonoNombre" type="text" placeholder="Nombre y apellido"
+                  autocomplete="off" maxlength="80" [(ngModel)]="abonoForm.nombre"
+                  class="h-12 w-full rounded-lg border-2 border-gray-300 px-4 text-base focus:border-blue-500 focus:ring-2 focus:ring-blue-500">
+              </div>
+
+              <div>
+                <label for="abono-telefono" class="mb-1.5 block text-sm font-medium text-gray-700">Teléfono
+                  (opcional)</label>
+                <input id="abono-telefono" name="abonoTelefono" type="tel" inputmode="tel" placeholder="Ej: 987 654 321"
+                  autocomplete="off" maxlength="20" [(ngModel)]="abonoForm.telefono"
+                  class="h-12 w-full rounded-lg border-2 border-gray-300 px-4 text-base tabular-nums focus:border-blue-500 focus:ring-2 focus:ring-blue-500">
+              </div>
+
+              <div>
+                <label for="abono-monto" class="mb-1.5 block text-sm font-medium text-gray-700">Monto (S/.)</label>
+                <input id="abono-monto" name="abonoMonto" type="number" inputmode="decimal" min="0" step="0.10"
+                  placeholder="0.00" [(ngModel)]="abonoForm.monto"
+                  class="h-12 w-full rounded-lg border-2 border-gray-300 px-4 text-base tabular-nums focus:border-blue-500 focus:ring-2 focus:ring-blue-500">
+              </div>
+
+              <!-- Mensual: two calendar days -->
+              <ng-container *ngIf="abonoForm.tipo === 'mensual'">
+                <div>
+                  <label for="abono-desde" class="mb-1.5 block text-sm font-medium text-gray-700">Desde</label>
+                  <input id="abono-desde" name="abonoDesde" type="date" [(ngModel)]="abonoForm.desde"
+                    (change)="onAbonoDesdeChange()"
+                    class="h-12 w-full rounded-lg border-2 border-gray-300 px-4 text-base tabular-nums focus:border-blue-500 focus:ring-2 focus:ring-blue-500">
+                </div>
+                <div>
+                  <label for="abono-hasta" class="mb-1.5 block text-sm font-medium text-gray-700">Hasta</label>
+                  <input id="abono-hasta" name="abonoHasta" type="date" [(ngModel)]="abonoForm.hasta"
+                    (change)="onAbonoHastaChange()"
+                    class="h-12 w-full rounded-lg border-2 border-gray-300 px-4 text-base tabular-nums focus:border-blue-500 focus:ring-2 focus:ring-blue-500">
+                </div>
+              </ng-container>
+
+              <!-- Día / tarde / noche: valid from now until the hour the cashier sets -->
+              <div *ngIf="abonoForm.tipo !== 'mensual'" class="xl:col-span-2">
+                <label for="abono-hasta-hora" class="mb-1.5 block text-sm font-medium text-gray-700">Hasta</label>
+                <input id="abono-hasta-hora" name="abonoHastaHora" type="datetime-local"
+                  [(ngModel)]="abonoForm.hastaHora"
+                  class="h-12 w-full rounded-lg border-2 border-gray-300 px-4 text-base tabular-nums focus:border-blue-500 focus:ring-2 focus:ring-blue-500">
+              </div>
+            </div>
+
+            <div class="mt-5 flex justify-end">
+              <button type="submit" class="btn-row btn-row-primary w-full md:w-auto md:px-8" [disabled]="savingAbono">
+                <i class="fa-solid fa-id-card" aria-hidden="true"></i>
+                <span>{{ savingAbono ? 'Registrando…' : 'Registrar abono' }}</span>
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <!-- Abonos list -->
+        <section class="min-w-0 rounded-xl border border-gray-200 bg-white shadow-lg" aria-labelledby="abonados-title">
+          <div class="p-3 sm:p-5 lg:p-6">
+            <div class="mb-4 flex items-center justify-between gap-3">
+              <h2 id="abonados-title" class="flex items-center gap-2 text-lg font-bold text-gray-900 sm:text-xl lg:text-2xl">
+                <svg class="h-6 w-6 shrink-0 text-blue-500 lg:h-7 lg:w-7" fill="none" stroke="currentColor"
+                  viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                    d="M10 6H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-5m-4 0V5a2 2 0 114 0v1m-4 0a2 2 0 104 0m-5 8a2 2 0 100-4 2 2 0 000 4zm0 0c1.306 0 2.417.835 2.83 2M9 14a3.001 3.001 0 00-2.83 2M15 11h3m-3 4h2">
+                  </path>
+                </svg>
+                <span>Abonados</span>
+              </h2>
+              <!-- Short passes pile up once they run out; they stay one click away -->
+              <div class="flex shrink-0 gap-2" role="group" aria-label="Abonos a mostrar">
+                <button type="button" (click)="soloAbonosVigentes = true" class="btn-row"
+                  [class.btn-row-primary]="soloAbonosVigentes" [class.btn-row-quiet]="!soloAbonosVigentes"
+                  [attr.aria-pressed]="soloAbonosVigentes">Vigentes</button>
+                <button type="button" (click)="soloAbonosVigentes = false" class="btn-row"
+                  [class.btn-row-primary]="!soloAbonosVigentes" [class.btn-row-quiet]="soloAbonosVigentes"
+                  [attr.aria-pressed]="!soloAbonosVigentes">Todos</button>
+              </div>
+            </div>
+
+            <!-- Search -->
+            <div class="relative mb-4">
+              <input type="text" placeholder="Buscar por placa o titular" aria-label="Buscar por placa o titular"
+                [(ngModel)]="filtroAbonos"
+                class="h-12 w-full rounded-lg border-2 border-gray-300 pl-11 pr-4 text-base focus:border-blue-500 focus:ring-2 focus:ring-blue-500">
+              <svg class="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400"
+                fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+              </svg>
+            </div>
+
+            <ng-container *ngIf="abonosFiltrados() as rows">
+              <!-- Below 1440px: cards, one per row on phones, up to three on laptops -->
+              <ul *ngIf="isAbonosCompact && rows.length > 0" class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                <li *ngFor="let abono of rows; trackBy: trackAbono"
+                  class="min-w-0 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                  <div class="flex items-start justify-between gap-3">
+                    <span class="plate">{{ abonoPlate(abono) }}</span>
+                    <ng-container *ngTemplateOutlet="abonoEstadoTpl; context: { $implicit: abono }"></ng-container>
+                  </div>
+                  <div class="mt-2 flex items-baseline justify-between gap-x-6">
+                    <span class="min-w-0 truncate font-medium text-gray-900">{{ abono.nombre }}</span>
+                    <span class="amount shrink-0 font-medium text-gray-900">S/. {{ abono.monto.toFixed(2) }}</span>
+                  </div>
+                  <div class="mt-1 flex flex-wrap justify-between gap-x-6 gap-y-1 text-sm text-gray-600">
+                    <span class="whitespace-nowrap">{{ abonoTipoLabel(abono.tipo) }} · {{ abonoVigencia(abono) }}</span>
+                    <span *ngIf="abono.telefono" class="whitespace-nowrap tabular-nums">{{ abono.telefono }}</span>
+                  </div>
+                  <div class="card-actions mt-3">
+                    <ng-container *ngTemplateOutlet="abonoActions; context: { $implicit: abono }"></ng-container>
+                  </div>
+                </li>
+              </ul>
+
+              <!-- From 1440px: table. One line per cell. -->
+              <div *ngIf="!isAbonosCompact && rows.length > 0" class="overflow-x-auto">
+                <table class="min-w-full divide-y divide-gray-200">
+                  <thead class="bg-gray-50">
+                    <tr>
+                      <th scope="col" class="vehicle-th">Placa</th>
+                      <th scope="col" class="vehicle-th">Titular</th>
+                      <th scope="col" class="vehicle-th">Teléfono</th>
+                      <th scope="col" class="vehicle-th">Tipo</th>
+                      <th scope="col" class="vehicle-th">Vigencia</th>
+                      <th scope="col" class="vehicle-th">Monto</th>
+                      <th scope="col" class="vehicle-th">Estado</th>
+                      <th scope="col" class="vehicle-th">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-gray-200 bg-white">
+                    <tr *ngFor="let abono of rows; trackBy: trackAbono" class="hover:bg-gray-50">
+                      <td class="vehicle-td"><span class="plate">{{ abonoPlate(abono) }}</span></td>
+                      <td class="vehicle-td abono-td-name text-gray-900" [title]="abono.nombre">{{ abono.nombre }}</td>
+                      <td class="vehicle-td whitespace-nowrap tabular-nums text-gray-700">{{ abono.telefono || '—' }}</td>
+                      <td class="vehicle-td whitespace-nowrap text-gray-700">{{ abonoTipoLabel(abono.tipo) }}</td>
+                      <td class="vehicle-td whitespace-nowrap tabular-nums text-gray-700">{{ abonoVigencia(abono) }}</td>
+                      <td class="vehicle-td"><span class="amount font-medium text-gray-900">S/. {{ abono.monto.toFixed(2)
+                          }}</span></td>
+                      <td class="vehicle-td">
+                        <ng-container *ngTemplateOutlet="abonoEstadoTpl; context: { $implicit: abono }"></ng-container>
+                      </td>
+                      <td class="vehicle-td">
+                        <div class="flex gap-2">
+                          <ng-container *ngTemplateOutlet="abonoActions; context: { $implicit: abono }"></ng-container>
+                        </div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- Empty state: one line -->
+              <p *ngIf="rows.length === 0" class="px-4 py-12 text-center text-base text-gray-600">{{ abonosEmptyText() }}</p>
+            </ng-container>
+          </div>
+        </section>
+      </div>
+
       <!-- Boletas Tab -->
-      <div *ngIf="activeTab === 2 && isFacturacionEnabled()" class="space-y-8">
+      <div *ngIf="activeTab === BILLING_TAB && isFacturacionEnabled()" class="space-y-8">
         <div class="bg-white rounded-xl shadow-lg p-12 border border-gray-200">
           <div class="text-center py-20">
             <div class="w-32 h-32 bg-yellow-100 rounded-full mx-auto mb-8 flex items-center justify-center">
@@ -452,10 +661,30 @@
 <!-- Shared row pieces: the table (md and up) and the stacked cards (phones)
      render the same plate, amount, status and actions. -->
 
-<!-- Plate with its recognition badges -->
+<!-- Plate with its recognition badges. While the vehicle is inside the plate
+     is a button: it turns into an input (Enter or leaving it saves, Esc
+     cancels) so a camera misread can be fixed in place. -->
 <ng-template #plateTpl let-item>
   <div class="plate-line">
-    <span class="plate">{{ item.placa }}</span>
+    <ng-container *ngIf="canEditPlate(item); else plainPlate">
+      <!-- The hidden sizer holds the same text as the input, so the field is
+           exactly as wide as the plate: opening it does not move the columns. -->
+      <span *ngIf="editingPlateId === trackVehicle(0, item); else plateButton" class="plate-input-wrap">
+        <span class="plate plate-input-sizer" aria-hidden="true">{{ plateDraft }}</span>
+        <input #plateInput type="text" class="plate plate-input" size="1" [value]="plateDraft"
+          (input)="onPlateDraftInput($event)" (keydown.enter)="commitPlateEdit(item, true)"
+          (keydown.escape)="cancelPlateEdit(item)" (blur)="commitPlateEdit(item)"
+          aria-label="Placa (Enter guarda, Esc cancela)" maxlength="12" autocomplete="off"
+          autocapitalize="characters" spellcheck="false" enterkeyhint="done" />
+      </span>
+      <ng-template #plateButton>
+        <button type="button" class="plate plate-edit" [class.is-saving]="isSavingPlate(item)"
+          [attr.data-plate-id]="trackVehicle(0, item)" [attr.aria-busy]="isSavingPlate(item) ? 'true' : null"
+          [attr.aria-label]="'Editar placa ' + shownPlate(item)" [disabled]="isSavingPlate(item)"
+          title="Editar placa" (click)="startPlateEdit(item)">{{ shownPlate(item) }}</button>
+      </ng-template>
+    </ng-container>
+    <ng-template #plainPlate><span class="plate">{{ plateOf(item) }}</span></ng-template>
     <span *ngIf="item.corrected_by_ai || item.confidence" class="flex items-center gap-1.5">
       <span *ngIf="item.corrected_by_ai" class="pill pill-ai"
         title="Placa corregida por IA desde: {{ item.original_plate }}">
@@ -475,35 +704,96 @@
 <!-- Plate cell of the table: the plate and, when the camera took one, its photo -->
 <ng-template #plateCellTpl let-item>
   <ng-container *ngTemplateOutlet="plateTpl; context: { $implicit: item }"></ng-container>
-  <img *ngIf="item.image" [src]="item.image" alt="Foto de la placa {{ item.placa }}"
+  <img *ngIf="item.image" [src]="item.image" alt="Foto de la placa {{ plateOf(item) }}"
     class="mt-2 max-h-12 max-w-[6rem] rounded-md shadow-md" />
 </ng-template>
 
-<!-- Entry time. The date only shows for entries from another day. -->
-<ng-template #entryTpl let-item let-stay="stay">
-  <span class="whitespace-nowrap font-medium tabular-nums text-gray-900"><span *ngIf="stay.day"
-      class="font-normal text-gray-500">{{ stay.day }} </span>{{ formatHora(item.hora_entrada) }}</span>
+<!-- Entry time only, whatever day the vehicle entered: the time parked,
+     under the amount, tells how long ago that was. -->
+<ng-template #entryTpl let-item>
+  <span class="whitespace-nowrap font-medium tabular-nums text-gray-900">{{ formatHora(item.hora_entrada) }}</span>
 </ng-template>
 
 <!-- Amount: what the server charged once paid; before that, an estimate.
      The "≈" sign and the lighter weight are its only marks on screen; the
      tooltip and the screen-reader text spell it out. -->
 <ng-template #amountTpl let-item let-stay="stay">
-  <span *ngIf="item.state == 2" class="amount amount-paid">S/. {{ item.total_pagar ?? '-' }}</span>
-  <span *ngIf="item.state != 2" class="amount amount-estimate" title="Monto estimado"><span class="sr-only">Monto
-      estimado: </span>≈ S/. {{ stay.estimate }}</span>
+  <span class="amount-cell">
+    <!-- Abonado: nothing is charged. Inside it says so; once closed there is no amount. -->
+    <ng-container *ngIf="isAbonado(item); else chargedAmount">
+      <span *ngIf="item.state == 2" class="amount amount-estimate" title="Sin cobro: abonado"><span
+          class="sr-only">Sin cobro</span><span aria-hidden="true">—</span></span>
+      <span *ngIf="item.state != 2" class="amount amount-estimate">Abonado</span>
+    </ng-container>
+    <ng-template #chargedAmount>
+      <span *ngIf="item.state == 2" class="amount amount-paid">S/. {{ item.total_pagar ?? '-' }}</span>
+      <span *ngIf="item.state != 2" class="amount amount-estimate" title="Monto estimado"><span class="sr-only">Monto
+          estimado: </span>≈ S/. {{ stay.estimate }}</span>
+    </ng-template>
+    <!-- Second line (the one approved exception to one line per cell): time
+         parked so far, or the whole stay once it is closed. No label. -->
+    <span class="stay-duration"
+      [title]="item.hora_salida ? 'Tiempo que estuvo en la playa' : 'Tiempo en la playa'"><span class="sr-only">Tiempo
+        en la playa: </span>{{ stay.duration }}</span>
+  </span>
 </ng-template>
 
-<!-- Status: 0 = no ticket, 1 = entry ticket printed, 2 = paid. Text only. -->
+<!-- Status: 0 = no ticket, 1 = entry ticket printed, 2 = closed. Text only.
+     "Abonado" replaces all three when an abono covers the vehicle. -->
 <ng-template #statusTpl let-item>
-  <span *ngIf="item.state === 0" class="pill pill-status pill-neutral">Sin ticket</span>
-  <span *ngIf="item.state === 1" class="pill pill-status pill-pending">Pendiente</span>
-  <span *ngIf="item.state === 2" class="pill pill-status pill-paid">Pagado</span>
+  <span *ngIf="isAbonado(item); else regularStatus" class="pill pill-status pill-ok">Abonado</span>
+  <ng-template #regularStatus>
+    <span *ngIf="item.state === 0" class="pill pill-status pill-neutral">Sin ticket</span>
+    <span *ngIf="item.state === 1" class="pill pill-status pill-pending">Pendiente</span>
+    <span *ngIf="item.state === 2" class="pill pill-status pill-paid">Pagado</span>
+  </ng-template>
+</ng-template>
+
+<!-- Abono status, computed against the screen's minute clock. Text only. -->
+<ng-template #abonoEstadoTpl let-abono>
+  <ng-container [ngSwitch]="abonoEstado(abono)">
+    <span *ngSwitchCase="'vigente'" class="pill pill-status pill-ok">Vigente</span>
+    <span *ngSwitchCase="'vencido'" class="pill pill-status pill-neutral">Vencido</span>
+    <span *ngSwitchCase="'por_iniciar'" class="pill pill-status pill-warn">Por iniciar</span>
+  </ng-container>
+</ng-template>
+
+<!-- Row actions of an abono. "Anular" asks first: the second click cancels. -->
+<ng-template #abonoActions let-abono>
+  <button *ngIf="confirmingAbonoId !== abono.id_abono" type="button" (click)="askCancelAbono(abono)"
+    class="btn-row btn-row-quiet" title="Anular este abono">
+    <i class="fa-solid fa-ban" aria-hidden="true"></i>
+    <span>Anular</span>
+  </button>
+  <ng-container *ngIf="confirmingAbonoId === abono.id_abono">
+    <button type="button" (click)="cancelAbono(abono)" class="btn-row btn-row-danger"
+      [disabled]="cancellingAbonoId !== null">
+      <span>Sí, anular</span>
+    </button>
+    <button type="button" (click)="dismissCancelAbono()" class="btn-row btn-row-quiet">
+      <span>No</span>
+    </button>
+  </ng-container>
 </ng-template>
 
 <!-- Row actions of the plate reader -->
 <ng-template #lectorActions let-item>
-  <ng-container *ngIf="item.state === 0">
+  <!-- Covered by a valid abono: the exit is registered with no charge, and no
+       entry ticket is needed first. The server confirms the abono on the call. -->
+  <ng-container *ngIf="item.state !== 2 && abonoOf(item)">
+    <button *ngIf="item.state === 1" type="button" (click)="printTicket(item, 1)" class="btn-row btn-row-quiet"
+      title="Reimprimir ticket de ingreso">
+      <i class="fa-solid fa-print" aria-hidden="true"></i>
+      <span>Reimprimir</span>
+    </button>
+    <button type="button" (click)="processPayment(item)" class="btn-row btn-row-primary"
+      title="Registrar la salida sin cobro">
+      <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
+      <span>Registrar salida</span>
+    </button>
+  </ng-container>
+
+  <ng-container *ngIf="item.state === 0 && !abonoOf(item)">
     <button type="button" (click)="printTicket(item, 1)" class="btn-row btn-row-primary"
       title="Imprimir ticket de ingreso">
       <i class="fa-solid fa-print" aria-hidden="true"></i>
@@ -511,7 +801,7 @@
     </button>
   </ng-container>
 
-  <ng-container *ngIf="item.state === 1">
+  <ng-container *ngIf="item.state === 1 && !abonoOf(item)">
     <button type="button" (click)="printTicket(item, 1)" class="btn-row btn-row-quiet"
       title="Reimprimir ticket de ingreso">
       <i class="fa-solid fa-print" aria-hidden="true"></i>
@@ -523,7 +813,10 @@
     </button>
   </ng-container>
 
-  <ng-container *ngIf="item.state === 2">
+  <!-- A stay closed by an abono has no sale ticket, boleta or factura -->
+  <span *ngIf="item.state === 2 && item.id_abono" class="self-center text-sm text-gray-400">Sin acciones</span>
+
+  <ng-container *ngIf="item.state === 2 && !item.id_abono">
     <button type="button" (click)="printTicket(item, 2)" class="btn-row btn-row-quiet"
       title="Imprimir ticket de venta">
       <i class="fa-solid fa-ticket" aria-hidden="true"></i>
@@ -550,12 +843,13 @@
 
 <!-- Row actions of the daily log -->
 <ng-template #registroActions let-item>
-  <button *ngIf="item.state === 2" type="button" (click)="printTicket(item, item.state)"
+  <button *ngIf="item.state === 2 && !item.id_abono" type="button" (click)="printTicket(item, item.state)"
     class="btn-row btn-row-quiet" title="Imprimir ticket de venta">
     <i class="fa-solid fa-print" aria-hidden="true"></i>
     <span>Ticket de venta</span>
   </button>
-  <span *ngIf="item.state === 0 || item.state === 1" class="self-center text-sm text-gray-400">Sin acciones</span>
+  <span *ngIf="item.state === 0 || item.state === 1 || item.id_abono" class="self-center text-sm text-gray-400">Sin
+    acciones</span>
 </ng-template>
 
 <!-- One vehicle as a card (phones): plate, status, entry time, amount, actions -->
@@ -567,13 +861,13 @@
     <ng-container *ngTemplateOutlet="statusTpl; context: { $implicit: item }"></ng-container>
   </div>
 
-  <img *ngIf="item.image" [src]="item.image" alt="Foto de la placa {{ item.placa }}"
+  <img *ngIf="item.image" [src]="item.image" alt="Foto de la placa {{ plateOf(item) }}"
     class="mt-3 max-h-24 max-w-full rounded-md shadow-md" />
 
   <!-- Wraps instead of clipping: a long amount drops to its own line, still right-aligned -->
   <div class="mt-2 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
     <span class="whitespace-nowrap text-sm text-gray-600">Ingreso <ng-container
-        *ngTemplateOutlet="entryTpl; context: { $implicit: item, stay: stay }"></ng-container></span>
+        *ngTemplateOutlet="entryTpl; context: { $implicit: item }"></ng-container></span>
     <span class="ml-auto">
       <ng-container *ngTemplateOutlet="amountTpl; context: { $implicit: item, stay: stay }"></ng-container>
     </span>

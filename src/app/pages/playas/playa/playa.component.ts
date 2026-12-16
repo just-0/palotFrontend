@@ -1,4 +1,13 @@
-import { Component, NgZone, OnDestroy, OnInit } from '@angular/core';
+import {
+  AfterViewInit,
+  Component,
+  ElementRef,
+  NgZone,
+  OnDestroy,
+  OnInit,
+  QueryList,
+  ViewChildren,
+} from '@angular/core';
 import { CurrentPlayaService } from '../../../services/current-playa.service';
 import {
   WebSocketService,
@@ -15,6 +24,19 @@ import { DatePipe } from '@angular/common';
 import { jsPDFclient } from './utils/jsTicketPDF';
 import { Auto, Moto } from '../../../services/auto.model';
 import { computeFare } from './utils/fare';
+import {
+  Abono,
+  AbonoRequest,
+  AbonoTipo,
+  AbonoVehiculo,
+} from '../../../services/abono.model';
+import {
+  INVALID_PLATE_MESSAGE,
+  cleanPlate,
+  isValidPlate,
+  plateKey,
+  plateMatches,
+} from '../../../utils/plate';
 
 interface Tab {
   name: string;
@@ -25,10 +47,26 @@ interface Tab {
 
 /** What a row shows about a vehicle's stay; cached per vehicle (see stayOf). */
 interface StayView {
-  /** Entry date as dd/MM when the vehicle did not enter today, else ''. */
-  day: string;
+  /** Time parked: so far for a vehicle inside, entry to exit once closed. */
+  duration: string;
   /** Estimated amount so far; null once paid (the server's total is shown). */
   estimate: string | null;
+}
+
+/** What the "new abono" form holds. Dates are the browser's wall-clock time. */
+interface AbonoForm {
+  placa: string;
+  tipo: AbonoTipo;
+  vehiculo: AbonoVehiculo;
+  nombre: string;
+  telefono: string;
+  monto: number | null;
+  /** mensual: first day, "YYYY-MM-DD". */
+  desde: string;
+  /** mensual: last day, "YYYY-MM-DD". */
+  hasta: string;
+  /** Short passes: valid until this moment, "YYYY-MM-DDTHH:mm". */
+  hastaHora: string;
 }
 
 interface Notification {
@@ -44,7 +82,7 @@ interface Notification {
   styleUrl: './playa.component.css',
   standalone: false,
 })
-export class PlayaComponent implements OnInit, OnDestroy {
+export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
   constructor(
     private currentPlayaService: CurrentPlayaService,
     private webSocketService: WebSocketService,
@@ -90,6 +128,14 @@ export class PlayaComponent implements OnInit, OnDestroy {
     this.ngZone.run(() => (this.isCompact = event.matches));
   };
 
+  // The abonos list has eight columns: it is a table only where they fit on
+  // one line each (1440px and up), and cards below that.
+  isAbonosCompact = false;
+  private abonosCompactQuery = window.matchMedia('(max-width: 1439px)');
+  private onAbonosCompactChange = (event: MediaQueryListEvent) => {
+    this.ngZone.run(() => (this.isAbonosCompact = event.matches));
+  };
+
   // Clock used for the estimates of unpaid vehicles. It advances once a
   // minute, so the per-second header clock never changes a row's content.
   private estimateNow = Date.now();
@@ -97,6 +143,17 @@ export class PlayaComponent implements OnInit, OnDestroy {
     object,
     { at: number; state: number; view: StayView }
   >();
+
+  // Inline plate edit (the camera misreads). One row at a time: its plate
+  // turns into an input; Enter or leaving the field saves, Esc cancels.
+  /** Row being edited, as trackVehicle names it ("auto-12"), or null. */
+  editingPlateId: string | null = null;
+  plateDraft = '';
+  /** Row whose new plate is on its way to the server, with that plate. */
+  savingPlate: { id: string; value: string } | null = null;
+  @ViewChildren('plateInput') private plateInputs!: QueryList<
+    ElementRef<HTMLInputElement>
+  >;
 
   // Sistema de notificaciones mejorado
   notifications: Notification[] = [];
@@ -113,6 +170,11 @@ export class PlayaComponent implements OnInit, OnDestroy {
         'M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2',
     },
     {
+      name: 'Abonados',
+      iconPath:
+        'M10 6H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-5m-4 0V5a2 2 0 114 0v1m-4 0a2 2 0 104 0m-5 8a2 2 0 100-4 2 2 0 000 4zm0 0c1.306 0 2.417.835 2.83 2M9 14a3.001 3.001 0 00-2.83 2M15 11h3m-3 4h2',
+    },
+    {
       name: 'Boletas',
       iconPath:
         'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z',
@@ -122,7 +184,43 @@ export class PlayaComponent implements OnInit, OnDestroy {
   /** Tabs actually shown; the Boletas tab only exists for playas that bill. */
   visibleTabs: Tab[] = this.tabs;
 
-  private readonly BILLING_TAB = 2;
+  // Tabs are addressed by index. Boletas stays last so that hiding it never
+  // shifts the index of another tab.
+  readonly ABONOS_TAB = 2;
+  readonly BILLING_TAB = 3;
+
+  // Abonados (subscriber passes) of this playa: non-cancelled, newest first.
+  abonos: Abono[] = [];
+  filtroAbonos = '';
+  /** The list hides run-out passes unless "Todos" is chosen. */
+  soloAbonosVigentes = true;
+  abonoForm: AbonoForm = this.newAbonoForm('mensual', 'auto');
+  savingAbono = false;
+  /** Abono whose "Anular" is waiting for its confirmation click. */
+  confirmingAbonoId: number | null = null;
+  cancellingAbonoId: number | null = null;
+  private abonosLoadSubscription?: Subscription;
+  /** The mensual "Hasta" follows "Desde" until the cashier edits it. */
+  private abonoHastaEdited = false;
+  /**
+   * Abonos valid right now, by plate key. Rebuilt when the list loads
+   * and on the minute tick, so a pass that runs out stops marking its vehicle
+   * without a reload. It is a display hint: the server decides at the exit.
+   */
+  private validAbonoByPlate = new Map<string, Abono>();
+  /**
+   * For each plate, the run-out abono that ended last. A vehicle still inside
+   * after its abono ended owes only the time since then, and its estimate
+   * has to say the same as the server will.
+   */
+  private expiredAbonoByPlate = new Map<string, Abono>();
+
+  readonly abonoTipos: { value: AbonoTipo; label: string }[] = [
+    { value: 'mensual', label: 'Mensual' },
+    { value: 'dia', label: 'Por día' },
+    { value: 'tarde', label: 'Por tarde' },
+    { value: 'noche', label: 'Por noche' },
+  ];
 
   ngOnInit(): void {
     this.Playa = this.currentPlayaService.getCurrentPlaya();
@@ -130,6 +228,11 @@ export class PlayaComponent implements OnInit, OnDestroy {
 
     this.isCompact = this.compactQuery.matches;
     this.compactQuery.addEventListener('change', this.onCompactChange);
+    this.isAbonosCompact = this.abonosCompactQuery.matches;
+    this.abonosCompactQuery.addEventListener(
+      'change',
+      this.onAbonosCompactChange
+    );
 
     if (!this.Playa || this.Playa === null) {
       setTimeout(() => {
@@ -152,21 +255,44 @@ export class PlayaComponent implements OnInit, OnDestroy {
     // Estimated amounts move forward once a minute.
     this.subscription.add(
       interval(60_000).subscribe(() => {
-        this.estimateNow = Date.now();
+        // Also moves the estimates' clock forward.
+        this.indexValidAbonos();
       })
     );
 
     // Cargar datos iniciales de vehículos (sin polling)
     this.loadVehicleData();
+    this.loadAbonos();
 
     // Configurar WebSocket para recibir notificaciones en tiempo real
     this.setupWebSocket();
   }
 
+  ngAfterViewInit(): void {
+    // The plate input exists only while a row is being edited: when it
+    // appears it takes the focus, with its text selected for retyping.
+    this.subscription.add(
+      this.plateInputs.changes.subscribe(
+        (inputs: QueryList<ElementRef<HTMLInputElement>>) => {
+          const input = inputs.first?.nativeElement;
+          if (input && document.activeElement !== input) {
+            input.focus();
+            input.select();
+          }
+        }
+      )
+    );
+  }
+
   ngOnDestroy() {
     this.subscription.unsubscribe();
     this.vehicleLoadSubscription?.unsubscribe();
+    this.abonosLoadSubscription?.unsubscribe();
     this.compactQuery.removeEventListener('change', this.onCompactChange);
+    this.abonosCompactQuery.removeEventListener(
+      'change',
+      this.onAbonosCompactChange
+    );
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
 
     // Desconectar WebSocket al salir del componente
@@ -176,7 +302,11 @@ export class PlayaComponent implements OnInit, OnDestroy {
 
   private onVisibilityChange = (): void => {
     if (document.visibilityState === 'visible') {
-      this.ngZone.run(() => this.refreshPlayaConfig());
+      this.ngZone.run(() => {
+        this.refreshPlayaConfig();
+        // Another cashier may have sold or cancelled a pass meanwhile.
+        this.loadAbonos();
+      });
     }
   };
 
@@ -431,20 +561,7 @@ export class PlayaComponent implements OnInit, OnDestroy {
 
   // Métodos para crear vehículos manuales con generación de PDF
   createManualCar() {
-    if (this.placaManual === '') {
-      this.pdfClient.errorMessage = 'La placa no puede estar vacía';
-      this.pdfClient.showAlert = true;
-
-      setTimeout(() => {
-        this.pdfClient.fadingOut = true;
-        setTimeout(() => {
-          this.pdfClient.showAlert = false;
-          this.pdfClient.fadingOut = false;
-          this.pdfClient.errorMessage = null;
-        }, 1000);
-      }, 5000);
-      return;
-    }
+    if (!this.checkManualPlate()) return;
 
     this.currentPlayaService
       .createManualCar(this.placaManual, this.Playa.id_playa, new Date(), 1)
@@ -471,20 +588,7 @@ export class PlayaComponent implements OnInit, OnDestroy {
   }
 
   createManualMotorcycle() {
-    if (this.placaManual === '') {
-      this.pdfClient.errorMessage = 'La placa no puede estar vacía';
-      this.pdfClient.showAlert = true;
-
-      setTimeout(() => {
-        this.pdfClient.fadingOut = true;
-        setTimeout(() => {
-          this.pdfClient.showAlert = false;
-          this.pdfClient.fadingOut = false;
-          this.pdfClient.errorMessage = null;
-        }, 1000);
-      }, 5000);
-      return;
-    }
+    if (!this.checkManualPlate()) return;
 
     this.currentPlayaService
       .createManualBike(this.placaManual, this.Playa.id_playa, new Date(), 1)
@@ -510,12 +614,38 @@ export class PlayaComponent implements OnInit, OnDestroy {
       });
   }
 
-  // The server refuses a manual entry while the playa is closed (409) and
-  // explains why in Spanish; show that reason instead of the generic text.
+  /**
+   * The plate may be typed any way (with or without the dash) and is stored
+   * as typed. Only an empty or badly sized plate stops the entry, with the
+   * alert this panel already uses.
+   */
+  private checkManualPlate(): boolean {
+    if (isValidPlate(this.placaManual)) return true;
+
+    this.pdfClient.errorMessage =
+      plateKey(this.placaManual) === ''
+        ? 'La placa no puede estar vacía'
+        : INVALID_PLATE_MESSAGE;
+    this.pdfClient.showAlert = true;
+
+    setTimeout(() => {
+      this.pdfClient.fadingOut = true;
+      setTimeout(() => {
+        this.pdfClient.showAlert = false;
+        this.pdfClient.fadingOut = false;
+        this.pdfClient.errorMessage = null;
+      }, 1000);
+    }, 5000);
+    return false;
+  }
+
+  // The server refuses a manual entry while the playa is closed (409) or when
+  // the plate is not valid (400, code INVALID_PLATE) and explains why in
+  // Spanish; show that reason instead of the generic text.
   private manualEntryErrorMessage(error: any, fallback: string): string {
-    return error?.status === 409 && error.error?.message
-      ? error.error.message
-      : fallback;
+    const explained =
+      error?.status === 409 || error?.error?.code === 'INVALID_PLATE';
+    return explained && error.error?.message ? error.error.message : fallback;
   }
 
   // Métodos para cargar y gestionar datos de vehículos
@@ -543,7 +673,7 @@ export class PlayaComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Entry day and, for unpaid vehicles, the amount owed so far.
+   * Time parked and, for unpaid vehicles, the amount owed so far.
    *
    * The estimate applies the server's own rule (see utils/fare.ts) with this
    * playa's rate for the vehicle type and its tolerance. It is display only:
@@ -568,18 +698,15 @@ export class PlayaComponent implements OnInit, OnDestroy {
     const until = Math.max(this.estimateNow, entrada);
 
     const tarifa = item.id_moto ? this.Playa?.tarifaMoto : this.Playa?.tarifaAuto;
-    const enteredToday =
-      new Date(entrada).toDateString() ===
-      new Date(this.estimateNow).toDateString();
+    // A closed stay lasted from entry to exit; one still open, until now.
+    const end = item.hora_salida ? new Date(item.hora_salida).getTime() : until;
 
     const view: StayView = {
-      day: enteredToday
-        ? ''
-        : this.datePipe.transform(item.hora_entrada, 'dd/MM') || '',
+      duration: this.formatDuration(end - entrada),
       estimate: paid
         ? null
         : computeFare(
-            item.hora_entrada,
+            this.billableFrom(item),
             until,
             tarifa,
             this.Playa?.tolerancia
@@ -588,6 +715,18 @@ export class PlayaComponent implements OnInit, OnDestroy {
 
     this.stayCache.set(item, { at: this.estimateNow, state: item.state, view });
     return view;
+  }
+
+  /** "45 min", "2 h 15 min", "3 d 4 h": the two largest units, whole minutes. */
+  private formatDuration(ms: number): string {
+    const totalMinutes = Math.max(0, Math.floor(ms / 60_000));
+    const days = Math.floor(totalMinutes / 1440);
+    const hours = Math.floor((totalMinutes % 1440) / 60);
+    const minutes = totalMinutes % 60;
+
+    if (days > 0) return hours > 0 ? `${days} d ${hours} h` : `${days} d`;
+    if (hours > 0) return minutes > 0 ? `${hours} h ${minutes} min` : `${hours} h`;
+    return `${minutes} min`;
   }
 
   // Filtrar datos para la tabla
@@ -602,9 +741,11 @@ export class PlayaComponent implements OnInit, OnDestroy {
       return datosOrdenados;
     }
 
+    // The plate is matched by its key: "v1s-209", "V1S209" and "v1s 209"
+    // all find the same row.
     return datosOrdenados.filter(
       (item) =>
-        item.placa?.toLowerCase().includes(this.filtro.toLowerCase()) ||
+        plateMatches(item.placa, this.filtro) ||
         item.hora_entrada?.includes(this.filtro) ||
         (item.id_auto && item.id_auto.toString().includes(this.filtro)) ||
         (item.id_moto && item.id_moto.toString().includes(this.filtro))
@@ -636,6 +777,125 @@ export class PlayaComponent implements OnInit, OnDestroy {
     const value = event.target.value.toUpperCase();
     this.placaManual = value;
     event.target.value = value;
+  }
+
+  // Leaving the field shows the plate as it will be stored: upper case, no
+  // spaces, the dash wherever it was typed (never added, never removed).
+  onPlacaBlur(): void {
+    this.placaManual = cleanPlate(this.placaManual);
+  }
+
+  /** Plate of a vehicle row: shown as it is stored. */
+  plateOf(item: any): string {
+    return cleanPlate(item?.placa);
+  }
+
+  // ----- Inline plate edit -----
+
+  /** Only a vehicle that is still inside can have its plate corrected. */
+  canEditPlate(item: any): boolean {
+    return !!item && !item.hora_salida && item.state !== 2;
+  }
+
+  startPlateEdit(item: any): void {
+    if (!this.canEditPlate(item) || this.savingPlate) return;
+    this.plateDraft = this.plateOf(item);
+    this.editingPlateId = this.trackVehicle(0, item);
+  }
+
+  onPlateDraftInput(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const value = input.value.toUpperCase();
+    this.plateDraft = value;
+    input.value = value;
+  }
+
+  /** Esc: back to the plate as it was; nothing is sent. */
+  cancelPlateEdit(item: any): void {
+    if (this.editingPlateId !== this.trackVehicle(0, item)) return;
+    this.editingPlateId = null;
+    this.focusPlateButton(item);
+  }
+
+  /**
+   * Enter or leaving the field. Removing the input makes the browser fire a
+   * blur after Enter or Esc; by then no row is being edited and that second
+   * call does nothing.
+   */
+  commitPlateEdit(item: any, viaKeyboard = false): void {
+    const id = this.trackVehicle(0, item);
+    if (this.editingPlateId !== id) return;
+    this.editingPlateId = null;
+    if (viaKeyboard) this.focusPlateButton(item);
+
+    const placa = cleanPlate(this.plateDraft);
+    // Unchanged: nothing to send.
+    if (placa === item.placa) return;
+
+    if (!isValidPlate(placa)) {
+      this.showNotification(INVALID_PLATE_MESSAGE, 'error');
+      return;
+    }
+
+    // The row shows the new plate, dimmed, while the server decides; its own
+    // plate is only replaced by the server's answer.
+    this.savingPlate = { id, value: placa };
+    this.currentPlayaService.updatePlate(item, placa).subscribe({
+      next: (updated: any) => {
+        this.savingPlate = null;
+        this.applyPlateUpdate(item, updated);
+      },
+      error: (error: any) => {
+        // The old plate is still on the row: dropping the pending one
+        // restores it. The server says why in Spanish (400, 409).
+        this.savingPlate = null;
+        const explained = error?.status === 400 || error?.status === 409;
+        this.showNotification(
+          explained && error.error?.message
+            ? error.error.message
+            : 'Error al actualizar la placa',
+          'error'
+        );
+        // Closed meanwhile on another screen: show the row as it is now.
+        if (error?.error?.code === 'STAY_CLOSED') this.loadVehicleData();
+      },
+    });
+  }
+
+  /** The plate shown on a row: the one being saved, else the stored one. */
+  shownPlate(item: any): string {
+    return this.isSavingPlate(item)
+      ? this.savingPlate!.value
+      : this.plateOf(item);
+  }
+
+  isSavingPlate(item: any): boolean {
+    return this.savingPlate?.id === this.trackVehicle(0, item);
+  }
+
+  /**
+   * Copies a corrected plate (and its audit trail) onto the row. The row's
+   * abonado state and estimate follow from the plate, so they are recomputed:
+   * the new plate may match an abono, or stop matching one.
+   */
+  private applyPlateUpdate(row: any, updated: any): void {
+    if (!row || !updated?.placa) return;
+    row.placa = updated.placa;
+    row.placa_original = updated.placa_original ?? null;
+    row.placa_editada_por = updated.placa_editada_por ?? null;
+    row.placa_editada_en = updated.placa_editada_en ?? null;
+    // Estimates are cached per tick; this one must not wait a minute.
+    this.estimateNow = Date.now();
+  }
+
+  // After Enter or Esc the keyboard focus goes back to the plate, not lost.
+  private focusPlateButton(item: any): void {
+    const id = this.trackVehicle(0, item);
+    setTimeout(() => {
+      document
+        .querySelector<HTMLElement>(`[data-plate-id="${id}"]`)
+        ?.focus();
+    });
   }
 
   // Métodos para imprimir tickets y pagos
@@ -685,9 +945,7 @@ export class PlayaComponent implements OnInit, OnDestroy {
 
     return datosOrdenados.filter(
       (item) =>
-        item.placa
-          ?.toLowerCase()
-          .includes(this.filtroRegistroDiario.toLowerCase()) ||
+        plateMatches(item.placa, this.filtroRegistroDiario) ||
         (item.id_auto &&
           item.id_auto.toString().includes(this.filtroRegistroDiario)) ||
         (item.id_moto &&
@@ -746,6 +1004,23 @@ export class PlayaComponent implements OnInit, OnDestroy {
         error: (error) => {
           console.error('Error en WebSocket:', error);
         },
+      })
+    );
+
+    // A plate corrected on another screen of this playa.
+    this.subscription.add(
+      this.webSocketService.onVehiclePlateUpdated().subscribe({
+        next: (event) => {
+          const vehicle = event?.vehicle;
+          if (!vehicle || vehicle.id_playa !== this.Playa.id_playa) return;
+          const row = this.placas.find((p) =>
+            event.type === 'moto'
+              ? p.id_moto === vehicle.id_moto
+              : p.id_auto === vehicle.id_auto && !p.id_moto
+          );
+          this.applyPlateUpdate(row, vehicle);
+        },
+        error: () => {},
       })
     );
 
@@ -830,16 +1105,17 @@ export class PlayaComponent implements OnInit, OnDestroy {
       total_pagar: null,
     };
 
+    const detectedPlate = plateKey(newVehicle.placa);
     const existingIndex = this.placas.findIndex(
       (p) =>
         p.id_auto === newVehicle.id_auto ||
-        (p.placa === newVehicle.placa && p.state === 1)
+        (plateKey(p.placa) === detectedPlate && p.state === 1)
     );
 
     if (existingIndex === -1) {
       this.placas.unshift(newVehicle);
       this.showNotification(
-        `Nueva placa detectada: ${newVehicle.placa}`,
+        `Nueva placa detectada: ${this.plateOf(newVehicle)}`,
         'success'
       );
     }
@@ -865,6 +1141,13 @@ export class PlayaComponent implements OnInit, OnDestroy {
     return false;
   }
 
+  /**
+   * Closes a stay: "Cobrar" and, for a vehicle covered by an abono,
+   * "Registrar salida". Both call the same endpoint and the server decides
+   * what happens: it may charge the stay, charge only the time after an
+   * abono ran out, or close it with no charge. The screen shows what the
+   * response says, whatever it expected.
+   */
   processPayment(item: Auto | Moto): void {
     const fechaHora = new Date();
     const totalHoras = this.calcularHorasEntreFechas(
@@ -876,6 +1159,8 @@ export class PlayaComponent implements OnInit, OnDestroy {
       ? this.Playa.tarifaMoto
       : this.Playa.tarifaAuto;
     const montoTotal = totalHoras * tarifa;
+    const placa = this.plateOf(item);
+    const expectedAbono = !!this.abonoOf(item);
 
     // Determinar si es auto o moto y llamar al método correspondiente
     const paymentObservable = (item as any).id_auto
@@ -894,31 +1179,69 @@ export class PlayaComponent implements OnInit, OnDestroy {
 
     paymentObservable.subscribe({
       next: (response: any) => {
+        const index = this.placas.findIndex((p) => this.isSameVehicle(p, item));
+        const row = index !== -1 ? (this.placas[index] as any) : null;
+
+        // The screen and the server disagreed about the abono (sold, cancelled
+        // or run out meanwhile): bring the list up to date.
+        if (expectedAbono !== !!response?.abonado) this.loadAbonos();
+
+        // Covered by an abono: only the exit was recorded. No ticket, no amount.
+        if (response?.abonado) {
+          if (row) {
+            row.state = 2;
+            row.total_pagar = null;
+            row.hora_salida = response.hora_salida;
+            row.ticket_id = null;
+            row.id_abono = response.abono?.id_abono ?? -1;
+          }
+          this.showNotification(
+            response.alreadyProcessed
+              ? `La salida de ${placa} ya estaba registrada (abonado)`
+              : `Salida registrada de ${placa}: abonado, sin cobro`,
+            response.alreadyProcessed ? 'info' : 'success'
+          );
+          return;
+        }
+
         // The server decides what was charged; montoTotal above is only the
         // browser's estimate and is never shown as the paid amount.
         if (response?.total_pagar == null) {
           this.loadVehicleData();
           this.showNotification(
-            `El pago de ${item.placa} ya estaba registrado`,
+            `El pago de ${placa} ya estaba registrado`,
             'info'
           );
           return;
         }
 
         const totalCobrado = Number(response.total_pagar).toFixed(2);
-        const index = this.placas.findIndex((p) => this.isSameVehicle(p, item));
 
-        if (index !== -1) {
-          const row = this.placas[index] as any;
+        if (row) {
           row.state = 2;
           row.total_pagar = totalCobrado;
           row.hora_salida = response.hora_salida;
           row.ticket_id = response.ticket_id ?? response.documentId;
           row.horas_cobradas = response.horas_cobradas;
+          row.id_abono = null;
+        }
+
+        // The abono ran out during the stay: only the time after it is charged.
+        if (response.abono_vencido) {
+          const vencio =
+            this.datePipe.transform(
+              response.abono?.vigente_hasta ?? response.cobrado_desde,
+              'dd/MM HH:mm'
+            ) || '';
+          this.showNotification(
+            `El abono de ${placa} venció el ${vencio}. Cobrado desde entonces: S/. ${totalCobrado}`,
+            'success'
+          );
+          return;
         }
 
         this.showNotification(
-          `Pago procesado para ${item.placa}. Total: S/. ${totalCobrado}`,
+          `Pago procesado para ${placa}. Total: S/. ${totalCobrado}`,
           'success'
         );
       },
@@ -964,7 +1287,7 @@ export class PlayaComponent implements OnInit, OnDestroy {
 
   private notifyBillingNotConnected(doc: string, item: Auto | Moto): void {
     this.showNotification(
-      `No se emitió la ${doc} de ${item.placa}: la facturación aún no está conectada`,
+      `No se emitió la ${doc} de ${this.plateOf(item)}: la facturación aún no está conectada`,
       'error'
     );
   }
@@ -993,6 +1316,337 @@ export class PlayaComponent implements OnInit, OnDestroy {
       error: (error: any) => {
         console.error('Error al actualizar estado:', error);
         this.showNotification('Error al actualizar el estado', 'error');
+      },
+    });
+  }
+
+  // ==========================================
+  // ABONADOS (subscriber passes)
+  // ==========================================
+
+  loadAbonos(): void {
+    const id = this.Playa?.id_playa;
+    if (id == null) return;
+
+    this.abonosLoadSubscription?.unsubscribe();
+    this.abonosLoadSubscription = this.currentPlayaService
+      .getAbonos(id)
+      .pipe(catchError(() => of(null)))
+      .subscribe((abonos) => {
+        // A failed request keeps the list already on screen.
+        if (!Array.isArray(abonos)) return;
+        this.abonos = abonos;
+        this.indexValidAbonos();
+      });
+  }
+
+  private indexValidAbonos(): void {
+    const now = Date.now();
+    const valid = new Map<string, Abono>();
+    const expired = new Map<string, Abono>();
+    const endOf = (abono: Abono) => new Date(abono.vigente_hasta).getTime();
+
+    for (const abono of this.abonos) {
+      const plate = plateKey(abono.placa);
+      const estado = this.abonoEstado(abono, now);
+      if (estado === 'vigente') {
+        valid.set(plate, abono);
+      } else if (estado === 'vencido') {
+        const other = expired.get(plate);
+        if (!other || endOf(abono) > endOf(other)) expired.set(plate, abono);
+      }
+    }
+
+    this.validAbonoByPlate = valid;
+    this.expiredAbonoByPlate = expired;
+    // Estimates are cached per tick; an abono change must not wait a minute.
+    this.estimateNow = now;
+  }
+
+  /**
+   * Where the charged time of a vehicle inside starts: its entry, or the end
+   * of an abono that ran out during the stay (same rule as the server).
+   */
+  private billableFrom(item: any): string | number {
+    const expired = this.expiredAbonoByPlate.get(plateKey(item.placa));
+    if (!expired) return item.hora_entrada;
+    const end = new Date(expired.vigente_hasta).getTime();
+    return end > new Date(item.hora_entrada).getTime() ? end : item.hora_entrada;
+  }
+
+  /** The valid abono of a vehicle that is still inside, if its plate has one. */
+  abonoOf(item: any): Abono | null {
+    if (!item || item.state === 2) return null;
+    return this.validAbonoByPlate.get(plateKey(item.placa)) ?? null;
+  }
+
+  /**
+   * "Abonado" rows: a vehicle inside whose plate has a valid abono, or a
+   * closed stay the server recorded as covered by one (id_abono).
+   */
+  isAbonado(item: any): boolean {
+    return item?.state === 2 ? !!item.id_abono : !!this.abonoOf(item);
+  }
+
+  abonoEstado(
+    abono: Abono,
+    now: number = this.estimateNow
+  ): 'vigente' | 'vencido' | 'por_iniciar' {
+    if (now < new Date(abono.vigente_desde).getTime()) return 'por_iniciar';
+    if (now > new Date(abono.vigente_hasta).getTime()) return 'vencido';
+    return 'vigente';
+  }
+
+  abonoTipoLabel(tipo: string): string {
+    return this.abonoTipos.find((t) => t.value === tipo)?.label ?? tipo;
+  }
+
+  /** Plate of an abono: shown as it was typed when it was sold. */
+  abonoPlate(abono: Abono): string {
+    return cleanPlate(abono.placa);
+  }
+
+  /** One line: a mensual shows its two days, a short pass its last moment. */
+  abonoVigencia(abono: Abono): string {
+    if (abono.tipo === 'mensual') {
+      const desde = this.datePipe.transform(abono.vigente_desde, 'dd/MM/yy');
+      const hasta = this.datePipe.transform(abono.vigente_hasta, 'dd/MM/yy');
+      return `${desde} – ${hasta}`;
+    }
+    return `Hasta ${this.datePipe.transform(abono.vigente_hasta, 'dd/MM HH:mm')}`;
+  }
+
+  abonosFiltrados(): Abono[] {
+    const query = this.filtroAbonos.trim();
+    const text = query.toLowerCase();
+    return this.abonos.filter(
+      (abono) =>
+        (!this.soloAbonosVigentes || this.abonoEstado(abono) !== 'vencido') &&
+        (!query ||
+          plateMatches(abono.placa, query) ||
+          abono.nombre?.toLowerCase().includes(text))
+    );
+  }
+
+  /** The one line shown when the list has nothing to show. */
+  abonosEmptyText(): string {
+    if (this.filtroAbonos.trim()) return 'Ningún abono coincide con la búsqueda';
+    if (this.abonos.length === 0) {
+      return 'Aún no hay abonados: registra el primero con el formulario';
+    }
+    return 'No hay abonos vigentes: elige "Todos" para ver los vencidos';
+  }
+
+  trackAbono(_index: number, abono: Abono): number {
+    return abono.id_abono;
+  }
+
+  // ----- New abono form -----
+
+  private newAbonoForm(tipo: AbonoTipo, vehiculo: AbonoVehiculo): AbonoForm {
+    const now = new Date();
+    const desde = this.toDateInput(now);
+    return {
+      placa: '',
+      tipo,
+      vehiculo,
+      nombre: '',
+      telefono: '',
+      monto: null,
+      desde,
+      hasta: this.oneMonthAfter(desde),
+      hastaHora: tipo === 'mensual' ? '' : this.defaultHastaHora(tipo, now),
+    };
+  }
+
+  setAbonoTipo(tipo: AbonoTipo): void {
+    if (this.abonoForm.tipo === tipo) return;
+    this.abonoForm.tipo = tipo;
+    // Each short pass has its own usual end; the cashier can still change it.
+    if (tipo !== 'mensual') {
+      this.abonoForm.hastaHora = this.defaultHastaHora(tipo, new Date());
+    }
+  }
+
+  setAbonoVehiculo(vehiculo: AbonoVehiculo): void {
+    this.abonoForm.vehiculo = vehiculo;
+  }
+
+  onAbonoPlacaInput(event: any): void {
+    const value = event.target.value.toUpperCase();
+    this.abonoForm.placa = value;
+    event.target.value = value;
+  }
+
+  onAbonoPlacaBlur(): void {
+    this.abonoForm.placa = cleanPlate(this.abonoForm.placa);
+  }
+
+  onAbonoDesdeChange(): void {
+    if (!this.abonoHastaEdited && this.abonoForm.desde) {
+      this.abonoForm.hasta = this.oneMonthAfter(this.abonoForm.desde);
+    }
+  }
+
+  onAbonoHastaChange(): void {
+    this.abonoHastaEdited = true;
+  }
+
+  /**
+   * Usual end of a short pass sold now, as a datetime-local value:
+   *   dia -> today 23:59, tarde -> today 19:00, noche -> the next 09:00.
+   * Empty when that hour has already passed today, so the cashier has to
+   * choose one. Mirrors AbonoService.defaultHasta in the backend.
+   */
+  private defaultHastaHora(tipo: AbonoTipo, now: Date): string {
+    const end = new Date(now);
+    if (tipo === 'dia') end.setHours(23, 59, 0, 0);
+    else if (tipo === 'tarde') end.setHours(19, 0, 0, 0);
+    else if (tipo === 'noche') {
+      end.setHours(9, 0, 0, 0);
+      if (end.getTime() <= now.getTime()) end.setDate(end.getDate() + 1);
+    } else return '';
+    return end.getTime() > now.getTime() ? this.toDateTimeInput(end) : '';
+  }
+
+  private toDateInput(date: Date): string {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+
+  private toDateTimeInput(date: Date): string {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${this.toDateInput(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  /** Same day of the next month, or its last day ("2027-01-31" -> "2027-02-28"). */
+  private oneMonthAfter(day: string): string {
+    const [year, month, date] = day.split('-').map(Number);
+    if (!year || !month || !date) return '';
+    const lastDayOfNext = new Date(year, month + 1, 0).getDate();
+    return this.toDateInput(
+      new Date(year, month, Math.min(date, lastDayOfNext))
+    );
+  }
+
+  submitAbono(): void {
+    if (this.savingAbono) return;
+
+    const form = this.abonoForm;
+    const fail = (message: string) => this.showNotification(message, 'error');
+
+    if (!isValidPlate(form.placa)) return fail(INVALID_PLATE_MESSAGE);
+
+    const nombre = form.nombre.trim();
+    if (!nombre) return fail('Ingresa el nombre del titular');
+
+    const telefono = form.telefono.trim();
+    if (telefono) {
+      if (!/^\+?[0-9 ]+$/.test(telefono)) {
+        return fail(
+          'El teléfono solo puede tener números, espacios y un + al inicio'
+        );
+      }
+      const digits = telefono.replace(/\D/g, '').length;
+      if (digits < 6 || digits > 15) {
+        return fail('El teléfono debe tener entre 6 y 15 dígitos');
+      }
+    }
+
+    const monto = Number(form.monto);
+    if (form.monto === null || (form.monto as any) === '' || isNaN(monto) || monto < 0) {
+      return fail('Ingresa el monto del abono');
+    }
+
+    const body: AbonoRequest = {
+      placa: form.placa,
+      tipo: form.tipo,
+      vehiculo: form.vehiculo,
+      nombre,
+      monto,
+    };
+    if (telefono) body.telefono = telefono;
+
+    if (form.tipo === 'mensual') {
+      if (!form.desde || !form.hasta) {
+        return fail('Indica desde y hasta qué día es válido el abono');
+      }
+      if (form.hasta < form.desde) {
+        return fail('"Hasta" no puede ser anterior a "Desde"');
+      }
+      body.vigente_desde = form.desde;
+      body.vigente_hasta = form.hasta;
+    } else {
+      if (!form.hastaHora) {
+        return fail('Indica hasta qué hora es válido el abono');
+      }
+      if (new Date(form.hastaHora).getTime() <= Date.now()) {
+        return fail('Esa hora ya pasó: elige una hora futura');
+      }
+      body.vigente_hasta = form.hastaHora;
+    }
+
+    this.savingAbono = true;
+    this.currentPlayaService
+      .createAbono(this.Playa.id_playa, body)
+      .subscribe({
+        next: (abono: Abono) => {
+          this.savingAbono = false;
+          this.showNotification(
+            `Abono registrado para ${this.abonoPlate(abono)}`,
+            'success'
+          );
+          // The next sale is usually of the same kind.
+          this.abonoForm = this.newAbonoForm(form.tipo, form.vehiculo);
+          this.abonoHastaEdited = false;
+          this.loadAbonos();
+        },
+        error: (error: any) => {
+          this.savingAbono = false;
+          fail(this.abonoErrorMessage(error));
+          // An overlap means the list on screen is missing an abono.
+          if (error?.status === 409) this.loadAbonos();
+        },
+      });
+  }
+
+  // The server explains a refusal in Spanish (400 validation, 409 overlap).
+  private abonoErrorMessage(error: any): string {
+    if ((error?.status === 400 || error?.status === 409) && error.error?.message) {
+      return error.error.message;
+    }
+    return 'Error al registrar el abono';
+  }
+
+  // "Anular" takes two clicks: the first one only asks.
+  askCancelAbono(abono: Abono): void {
+    this.confirmingAbonoId = abono.id_abono;
+  }
+
+  dismissCancelAbono(): void {
+    this.confirmingAbonoId = null;
+  }
+
+  cancelAbono(abono: Abono): void {
+    if (this.cancellingAbonoId !== null) return;
+
+    this.cancellingAbonoId = abono.id_abono;
+    this.currentPlayaService.cancelAbono(abono.id_abono).subscribe({
+      next: () => {
+        this.cancellingAbonoId = null;
+        this.confirmingAbonoId = null;
+        this.abonos = this.abonos.filter((a) => a.id_abono !== abono.id_abono);
+        this.indexValidAbonos();
+        this.showNotification(
+          `Abono de ${this.abonoPlate(abono)} anulado`,
+          'success'
+        );
+        this.loadAbonos();
+      },
+      error: () => {
+        this.cancellingAbonoId = null;
+        this.confirmingAbonoId = null;
+        this.showNotification('Error al anular el abono', 'error');
       },
     });
   }

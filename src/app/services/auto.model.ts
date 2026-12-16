@@ -9,6 +9,10 @@ export interface Auto {
     total_pagar?: string;  // Total a pagar calculado
     ticket_id?: number;    // ID del ticket generado
     horas_cobradas?: number; // Horas cobradas por el servidor (solo tras el pago)
+    id_abono?: number | null; // Abono que cubrió la estadía (cerrada sin cobro ni ticket)
+    placa_original?: string | null; // Placa antes de la primera corrección manual
+    placa_editada_por?: string | null;
+    placa_editada_en?: string | null;
   }
 export interface Moto {
     id_moto: number;
@@ -21,4 +25,8 @@ export interface Moto {
     total_pagar?: string;  // Total a pagar calculado
     ticket_id?: number;    // ID del ticket generado
     horas_cobradas?: number; // Horas cobradas por el servidor (solo tras el pago)
+    id_abono?: number | null; // Abono que cubrió la estadía (cerrada sin cobro ni ticket)
+    placa_original?: string | null; // Placa antes de la primera corrección manual
+    placa_editada_por?: string | null;
+    placa_editada_en?: string | null;
   }

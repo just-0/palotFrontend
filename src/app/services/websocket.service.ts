@@ -16,6 +16,14 @@ export interface VehicleDetectedEvent {
   timestamp: string;
 }
 
+/** A cashier corrected the plate of a vehicle that is still inside. */
+export interface VehiclePlateUpdatedEvent {
+  type: 'auto' | 'moto';
+  /** The updated Auto or Moto row. */
+  vehicle: any;
+  timestamp: string;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -126,6 +134,24 @@ export class WebSocketService {
       return () => {
         if (this.socket) {
           this.socket.off('vehicle-detected');
+        }
+      };
+    });
+  }
+
+  /**
+   * A plate corrected on another screen of the same playa.
+   */
+  onVehiclePlateUpdated(): Observable<VehiclePlateUpdatedEvent> {
+    return new Observable(observer => {
+      if (!this.socket) {
+        observer.error('WebSocket no conectado');
+        return;
+      }
+      this.socket.on('vehicle-plate-updated', (data: VehiclePlateUpdatedEvent) => observer.next(data));
+      return () => {
+        if (this.socket) {
+          this.socket.off('vehicle-plate-updated');
         }
       };
     });

@@ -5,6 +5,8 @@ import { query } from '@angular/animations';
 import { Auto } from './auto.model';
 import { Moto } from './auto.model';
 import { environment } from '../../environments/environment';
+import { Abono, AbonoRequest } from './abono.model';
+import { cleanPlate } from '../utils/plate';
 import * as $ from 'jquery';
 
 
@@ -106,7 +108,7 @@ export class CurrentPlayaService implements OnInit{
     const query = `${this.baseURL}/createManualCar`;
     const horaEntrada = fechaHora;
     const body = {
-      placa,
+      placa: cleanPlate(placa),
       id_playa,
       horaEntrada,
       state,
@@ -118,7 +120,7 @@ export class CurrentPlayaService implements OnInit{
     const query = `${this.baseURL}/createManualBike`;
     const horaEntrada = fechaHora;
     const body = {
-      placa,
+      placa: cleanPlate(placa),
       id_playa,
       horaEntrada,
       state,
@@ -126,6 +128,34 @@ export class CurrentPlayaService implements OnInit{
 
     return this._httpClient.put<Moto>(query, body);
   }
+  // Corrects the plate of a vehicle that is still inside. The server cleans
+  // and validates it and answers with the updated row.
+  public updatePlate(vehicle: any, placa: string): Observable<Auto | Moto> {
+    const path = vehicle.id_moto
+      ? `motos/${vehicle.id_moto}`
+      : `autos/${vehicle.id_auto}`;
+    return this._httpClient.patch<Auto | Moto>(
+      `${this.baseURL}/${path}/placa`,
+      { placa: cleanPlate(placa) }
+    );
+  }
+
+  // Abonos (subscriber passes) of a playa: non-cancelled ones, newest first.
+  public getAbonos(idPlaya: number): Observable<Abono[]> {
+    return this._httpClient.get<Abono[]>(`${this.baseURL}/playas/${idPlaya}/abonos`);
+  }
+
+  public createAbono(idPlaya: number, body: AbonoRequest): Observable<Abono> {
+    return this._httpClient.post<Abono>(
+      `${this.baseURL}/playas/${idPlaya}/abonos`,
+      { ...body, placa: cleanPlate(body.placa) }
+    );
+  }
+
+  public cancelAbono(idAbono: number): Observable<any> {
+    return this._httpClient.delete<any>(`${this.baseURL}/abonos/${idAbono}`);
+  }
+
   public getBoletas(): Observable<any[]>{
     const query = `${this.baseURL}/getBoletas?id_playa=${this.CurrentPlaya.id_playa}`;
    
