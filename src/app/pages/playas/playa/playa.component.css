@@ -309,6 +309,11 @@
   color: theme('colors.blue.300');
 }
 
+/* The exit dialog: the plate is what the cashier compares with the car. */
+.ticket-plate {
+  @apply text-4xl;
+}
+
 /* Editable plate (vehicle still inside): a real button that looks like the
    plate. The dashed underline on hover and the focus ring say it can be
    edited; there is no icon in every row. The target stays finger-sized. */

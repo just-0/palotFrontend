@@ -5,6 +5,8 @@ import { DatePipe } from '@angular/common';
 import { CurrentPlayaService } from '../../../../services/current-playa.service';
 import numero2palabra from './numero2palabra';
 import { Observable } from 'rxjs';
+import { buildTicketCode } from '../../../../utils/ticket-code';
+import { drawTicketBarcode } from './ticketBarcode';
 export class jsPDFclient {
   constructor(private datePipe: DatePipe) {}
   private _servicioApi = inject(CurrentPlayaService);
@@ -37,9 +39,34 @@ export class jsPDFclient {
         }, 10000); // Display alert for 5 seconds
       }
     );
+    const doc = this.buildEntryTicket(item, playa);
+    const pdfBlob = doc.output('blob');
+
+    const pdfUrl = URL.createObjectURL(pdfBlob);
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'absolute';
+    iframe.style.width = '0px';
+    iframe.style.height = '0px';
+    iframe.style.border = 'none';
+    iframe.src = pdfUrl;
+    document.body.appendChild(iframe);
+
+    iframe.onload = () => {
+      iframe.contentWindow?.print();
+      setTimeout(() => {
+        document.body.removeChild(iframe);
+      }, 10000);
+    };
+
+    item.state = newState;
+  }
+
+  /** Entry ticket; its barcode is what the cashier scans at the exit. */
+  public buildEntryTicket(item: any, playa: any): jsPDF {
     const doc = new jsPDF({
       unit: 'mm',
-      format: [79, 85],
+      // The vehicle image, when there is one, pushes the rest 22 mm down.
+      format: [79, item.img != null ? 107 : 85],
     });
     let vehiculo = 'id_moto' in item ? 'MOTOS' : 'VEHICULOS';
     let tarifa = 'id_moto' in item ? playa.tarifaMoto : playa.tarifaAuto;
@@ -100,25 +127,16 @@ export class jsPDFclient {
     doc.setFontSize(12);
     doc.text('GRACIAS POR SU PREFERENCIA', 5, 80 - 22 + padding);
 
-    const pdfBlob = doc.output('blob');
-
-    const pdfUrl = URL.createObjectURL(pdfBlob);
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'absolute';
-    iframe.style.width = '0px';
-    iframe.style.height = '0px';
-    iframe.style.border = 'none';
-    iframe.src = pdfUrl;
-    document.body.appendChild(iframe);
-
-    iframe.onload = () => {
-      iframe.contentWindow?.print();
-      setTimeout(() => {
-        document.body.removeChild(iframe);
-      }, 10000);
-    };
-
-    item.state = newState;
+    drawTicketBarcode(
+      doc,
+      buildTicketCode({
+        idPlaya: playa.id_playa,
+        kind: item.id_moto ? 'moto' : 'auto',
+        id: item.id_moto || item.id_auto,
+      }),
+      62 + padding
+    );
+    return doc;
   }
 
   public async generatePagoPDF(item: any, newState: number, playa: any) {

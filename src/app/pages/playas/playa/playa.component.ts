@@ -6,6 +6,7 @@ import {
   OnDestroy,
   OnInit,
   QueryList,
+  ViewChild,
   ViewChildren,
 } from '@angular/core';
 import { CurrentPlayaService } from '../../../services/current-playa.service';
@@ -16,7 +17,7 @@ import {
 import { Router } from '@angular/router';
 import { forkJoin, interval, of } from 'rxjs';
 import { Subscription } from 'rxjs';
-import { catchError } from 'rxjs/operators';
+import { catchError, finalize } from 'rxjs/operators';
 import { HttpClient } from '@angular/common/http';
 import { environment } from '../../../../environments/environment';
 import { LoginService } from '../../../services/login.service';
@@ -37,6 +38,8 @@ import {
   plateKey,
   plateMatches,
 } from '../../../utils/plate';
+import { TicketCode, parseTicketCode } from '../../../utils/ticket-code';
+import { ScanDetector } from '../../../utils/scan-detector';
 
 interface Tab {
   name: string;
@@ -67,6 +70,12 @@ interface AbonoForm {
   hasta: string;
   /** Short passes: valid until this moment, "YYYY-MM-DDTHH:mm". */
   hastaHora: string;
+}
+
+/** A text field and its value just before a key was typed into it. */
+interface FieldSnapshot {
+  field: HTMLInputElement;
+  value: string;
 }
 
 interface Notification {
@@ -154,6 +163,20 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
   @ViewChildren('plateInput') private plateInputs!: QueryList<
     ElementRef<HTMLInputElement>
   >;
+
+  // Exit by ticket: the cashier scans the entry ticket (or types its code)
+  // and that vehicle opens in a dialog, where the charge is confirmed.
+  ticketCodeInput = '';
+  /** Vehicle shown in the exit dialog, or null when it is closed. */
+  scannedVehicle: any = null;
+  /** Row whose exit was confirmed in the dialog and is being processed. */
+  chargingId: string | null = null;
+  /** Ticket waiting for the list to be reloaded before it is looked up again. */
+  private pendingTicket: TicketCode | null = null;
+  private scanDetector = new ScanDetector<FieldSnapshot | null>();
+  /** Field the cashier was in when the dialog opened; gets the focus back. */
+  private fieldBeforeDialog: HTMLInputElement | null = null;
+  @ViewChild('ticketDialog') private ticketDialog?: ElementRef<HTMLElement>;
 
   // Sistema de notificaciones mejorado
   notifications: Notification[] = [];
@@ -244,6 +267,10 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
     this.applyBillingVisibility();
     this.refreshPlayaConfig();
     document.addEventListener('visibilitychange', this.onVisibilityChange);
+    // Outside the zone: an ordinary key must not cost a change detection.
+    this.ngZone.runOutsideAngular(() =>
+      document.addEventListener('keydown', this.onDocumentKeydown, true)
+    );
 
     // Solo actualizar la hora cada segundo (sin polling de datos)
     this.subscription.add(
@@ -294,6 +321,7 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
       this.onAbonosCompactChange
     );
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    document.removeEventListener('keydown', this.onDocumentKeydown, true);
 
     // Desconectar WebSocket al salir del componente
     this.webSocketService.leavePlayaRoom();
@@ -652,18 +680,23 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
   loadVehicleData() {
     // Autos and motos are requested in parallel but applied together, so the
     // result does not depend on which response arrives first. A failed request
-    // contributes an empty list (silent, to avoid flooding logs).
+    // keeps the rows already on screen (silent, to avoid flooding logs).
     this.vehicleLoadSubscription?.unsubscribe();
     this.vehicleLoadSubscription = forkJoin({
       autos: this.currentPlayaService
         .getPlacas()
-        .pipe(catchError(() => of([] as Auto[]))),
+        .pipe(catchError(() => of(null))),
       motos: this.currentPlayaService
         .getPlacasMotos()
-        .pipe(catchError(() => of([] as any[]))),
+        .pipe(catchError(() => of(null))),
     }).subscribe(({ autos, motos }) => {
-      this.placas = [...autos, ...motos];
+      this.placas = [
+        ...(autos ?? this.placas.filter((p) => !p.id_moto)),
+        ...(motos ?? this.placas.filter((p) => p.id_moto)),
+      ];
       this.estimateNow = Date.now();
+      this.refreshScannedVehicle();
+      this.resumePendingTicket(autos !== null && motos !== null);
     });
   }
 
@@ -794,6 +827,10 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
 
   /** Only a vehicle that is still inside can have its plate corrected. */
   canEditPlate(item: any): boolean {
+    return this.isInside(item);
+  }
+
+  private isInside(item: any): boolean {
     return !!item && !item.hora_salida && item.state !== 2;
   }
 
@@ -820,11 +857,13 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
   /**
    * Enter or leaving the field. Removing the input makes the browser fire a
    * blur after Enter or Esc; by then no row is being edited and that second
-   * call does nothing.
+   * call does nothing. Losing the focus to the exit dialog saves nothing
+   * either: the cashier scanned a ticket, and is back in the field after it.
    */
   commitPlateEdit(item: any, viaKeyboard = false): void {
     const id = this.trackVehicle(0, item);
     if (this.editingPlateId !== id) return;
+    if (!viaKeyboard && this.scannedVehicle) return;
     this.editingPlateId = null;
     if (viaKeyboard) this.focusPlateButton(item);
 
@@ -1147,8 +1186,14 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
    * what happens: it may charge the stay, charge only the time after an
    * abono ran out, or close it with no charge. The screen shows what the
    * response says, whatever it expected.
+   *
+   * `onSettled` runs once the outcome is on screen: true when the server
+   * answered, false when the request failed.
    */
-  processPayment(item: Auto | Moto): void {
+  processPayment(
+    item: Auto | Moto,
+    onSettled?: (answered: boolean) => void
+  ): void {
     const fechaHora = new Date();
     const totalHoras = this.calcularHorasEntreFechas(
       item.hora_entrada,
@@ -1177,8 +1222,10 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
           montoTotal
         );
 
-    paymentObservable.subscribe({
+    let answered = false;
+    paymentObservable.pipe(finalize(() => onSettled?.(answered))).subscribe({
       next: (response: any) => {
+        answered = true;
         const index = this.placas.findIndex((p) => this.isSameVehicle(p, item));
         const row = index !== -1 ? (this.placas[index] as any) : null;
 
@@ -1249,6 +1296,198 @@ export class PlayaComponent implements OnInit, AfterViewInit, OnDestroy {
         console.error('Error al procesar pago:', error);
         this.showNotification('Error al procesar el pago', 'error');
       },
+    });
+  }
+
+  // ----- Exit by ticket (barcode scanner or typed code) -----
+
+  /**
+   * Every key of the page goes through here before anything else sees it, so a
+   * scan works wherever the focus is. Ordinary typing is only observed. When
+   * an Enter completes a scan it goes no further (it must not submit a form,
+   * save a plate or press a button) and the field that received the scanned
+   * characters gets its text back.
+   */
+  private onDocumentKeydown = (event: KeyboardEvent): void => {
+    // The browser's autofill sends keydown events with no key.
+    if (!event.key) return;
+
+    if (event.key === 'Escape' && this.scannedVehicle) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.ngZone.run(() => this.closeTicketDialog());
+      return;
+    }
+
+    const field = event.target instanceof HTMLInputElement ? event.target : null;
+    const scan = this.scanDetector.keydown(
+      event.key,
+      event.timeStamp,
+      field && { field, value: field.value }
+    );
+    if (!scan) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    this.ngZone.run(() => {
+      if (scan.before) this.restoreField(scan.before);
+      this.openTicket(scan.ticket);
+    });
+  };
+
+  private restoreField({ field, value }: FieldSnapshot): void {
+    if (field.value === value) return;
+    field.value = value;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  /** Enter in the ticket code field, for a ticket the scanner cannot read. */
+  submitTicketCode(): void {
+    if (!this.ticketCodeInput.trim()) return;
+    const ticket = parseTicketCode(this.ticketCodeInput);
+    if (!ticket) {
+      this.showNotification('Código de ticket no válido', 'error');
+      return;
+    }
+    this.ticketCodeInput = '';
+    this.openTicket(ticket);
+  }
+
+  /** Looks a ticket up and shows its vehicle. It never charges anything. */
+  private openTicket(ticket: TicketCode): void {
+    // Whatever this ticket turns out to be, the vehicle of the previous one
+    // must not stay on screen ready to be charged.
+    this.scannedVehicle = null;
+    this.pendingTicket = null;
+
+    if (ticket.idPlaya !== Number(this.Playa?.id_playa)) {
+      this.showNotification('Este ticket es de otra playa', 'error');
+      this.restoreFocusAfterDialog();
+      return;
+    }
+
+    const vehicle = this.findByTicket(ticket);
+    if (vehicle) {
+      this.showTicketVehicle(vehicle);
+      return;
+    }
+
+    // It may have been registered on another screen: reload once and look
+    // again (resumePendingTicket).
+    this.pendingTicket = ticket;
+    this.loadVehicleData();
+  }
+
+  private findByTicket({ kind, id }: TicketCode): any {
+    return this.placas.find((p) =>
+      kind === 'moto' ? p.id_moto === id : p.id_auto === id && !p.id_moto
+    );
+  }
+
+  /** The list was replaced: the dialog follows its vehicle's new row. */
+  private refreshScannedVehicle(): void {
+    if (!this.scannedVehicle) return;
+    const id = this.trackVehicle(0, this.scannedVehicle);
+    const row = this.placas.find((p) => this.trackVehicle(0, p) === id);
+    // Closed meanwhile on another screen: there is nothing left to charge.
+    this.scannedVehicle = row && this.isInside(row) ? row : null;
+    if (!this.scannedVehicle) this.restoreFocusAfterDialog();
+  }
+
+  /** Runs after every load of the list; only acts if a ticket waits for it. */
+  private resumePendingTicket(loaded: boolean): void {
+    const ticket = this.pendingTicket;
+    if (!ticket) return;
+    this.pendingTicket = null;
+
+    const vehicle = this.findByTicket(ticket);
+    if (vehicle) {
+      this.showTicketVehicle(vehicle);
+      return;
+    }
+    this.showNotification(
+      loaded
+        ? 'No se encontró el vehículo de este ticket. Puede haberse cobrado otro día.'
+        : 'No se pudo buscar el ticket: revisa la conexión y escanéalo otra vez',
+      'error'
+    );
+    this.restoreFocusAfterDialog();
+  }
+
+  private showTicketVehicle(vehicle: any): void {
+    if (!this.isInside(vehicle)) {
+      // A stay covered by an abono was closed without paying anything.
+      const estado = vehicle.id_abono ? 'Salida ya registrada' : 'Ya pagado';
+      const salida = vehicle.hora_salida
+        ? `, salió a las ${this.formatHora(vehicle.hora_salida)}`
+        : '';
+      this.showNotification(
+        `${estado}: ${this.plateOf(vehicle)}${salida}`,
+        'info'
+      );
+      this.restoreFocusAfterDialog();
+      return;
+    }
+
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement) this.fieldBeforeDialog = active;
+    this.scannedVehicle = vehicle;
+    // The amount on screen is the one owed now, not at the last minute tick.
+    this.estimateNow = Date.now();
+    // The dialog itself takes the focus, never its charge button: a stray
+    // Enter must not charge. It is also what moves it off that button when
+    // another ticket is scanned.
+    setTimeout(() => this.ticketDialog?.nativeElement.focus());
+  }
+
+  /** "Cancelar" and Esc. A charge already sent cannot be taken back. */
+  closeTicketDialog(): void {
+    if (this.isChargingScanned()) return;
+    this.scannedVehicle = null;
+    this.restoreFocusAfterDialog();
+  }
+
+  /** Back to the field the cashier was typing in, if it is still there. */
+  private restoreFocusAfterDialog(): void {
+    const field = this.fieldBeforeDialog;
+    this.fieldBeforeDialog = null;
+    if (field) setTimeout(() => field.focus());
+  }
+
+  isChargingScanned(): boolean {
+    return (
+      !!this.scannedVehicle &&
+      this.chargingId === this.trackVehicle(0, this.scannedVehicle)
+    );
+  }
+
+  /**
+   * The dialog's confirmation: the same exit as the row's "Cobrar" or
+   * "Registrar salida", followed by the sale ticket when something was
+   * charged (the row's "Ticket de venta").
+   */
+  confirmScannedExit(): void {
+    const vehicle = this.scannedVehicle;
+    if (!vehicle || this.chargingId !== null) return;
+
+    const id = this.trackVehicle(0, vehicle);
+    this.chargingId = id;
+    // A plate left half edited in this row is dropped: the stay is closing.
+    if (this.editingPlateId === id) this.editingPlateId = null;
+
+    this.processPayment(vehicle, (answered) => {
+      this.chargingId = null;
+      // After a failed request the dialog stays open to try again.
+      if (!answered) return;
+
+      // Another ticket may have been scanned meanwhile: leave its dialog open.
+      const shown = this.scannedVehicle;
+      if (shown && this.trackVehicle(0, shown) === id) this.closeTicketDialog();
+
+      const row = this.placas.find((p) => this.trackVehicle(0, p) === id);
+      if (row?.state === 2 && row.total_pagar != null) {
+        this.printTicket(row, 2);
+      }
     });
   }
 

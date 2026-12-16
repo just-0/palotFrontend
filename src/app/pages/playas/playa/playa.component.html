@@ -128,16 +128,31 @@
               <span class="shrink-0 text-sm text-gray-600">Sistema activo</span>
             </div>
 
-            <!-- Search -->
-            <div class="relative mb-4">
-              <input type="text" placeholder="Buscar por placa" aria-label="Buscar por placa"
-                [(ngModel)]="filtro"
-                class="h-12 w-full rounded-lg border-2 border-gray-300 pl-11 pr-4 text-base focus:border-blue-500 focus:ring-2 focus:ring-blue-500">
-              <svg class="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400"
-                fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
-              </svg>
+            <!-- Search by plate, and the ticket code for a ticket the scanner
+                 cannot read (the scanner itself works from any field) -->
+            <div class="mb-4 grid gap-3 md:grid-cols-2">
+              <div class="relative">
+                <input type="text" placeholder="Buscar por placa" aria-label="Buscar por placa"
+                  [(ngModel)]="filtro"
+                  class="h-12 w-full rounded-lg border-2 border-gray-300 pl-11 pr-4 text-base focus:border-blue-500 focus:ring-2 focus:ring-blue-500">
+                <svg class="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400"
+                  fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                    d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+                </svg>
+              </div>
+              <div class="relative">
+                <input type="text" placeholder="Escanear o escribir código de ticket"
+                  aria-label="Escanear o escribir código de ticket" title="Enter abre el vehículo del ticket"
+                  [(ngModel)]="ticketCodeInput" (keydown.enter)="submitTicketCode()" autocomplete="off"
+                  autocapitalize="characters" spellcheck="false" enterkeyhint="go"
+                  class="h-12 w-full rounded-lg border-2 border-gray-300 pl-11 pr-4 text-base focus:border-blue-500 focus:ring-2 focus:ring-blue-500">
+                <svg class="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400"
+                  fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                    d="M4 5v14M8 5v14M11 5v14M15 5v14M17 5v14M20 5v14"></path>
+                </svg>
+              </div>
             </div>
 
             <ng-container *ngIf="datosFiltrados() as rows">
@@ -948,6 +963,66 @@
         <button type="button" (click)="closeCerrarPlayaModal()"
           class="px-6 py-2 text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors">
           Cancelar
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Exit by ticket: the scanned vehicle, waiting for the cashier's confirmation.
+     The dialog takes the focus, never its charge button. Esc closes it (see
+     onDocumentKeydown). -->
+<div *ngIf="scannedVehicle as item"
+  class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+  <div #ticketDialog role="dialog" aria-modal="true" aria-labelledby="ticket-dialog-title" tabindex="-1"
+    class="max-h-[95vh] overflow-y-auto bg-white rounded-xl shadow-2xl max-w-md w-full mx-4 focus:outline-none">
+    <div class="p-6" *ngIf="stayOf(item) as stay">
+      <div class="flex justify-between items-center mb-4">
+        <h3 id="ticket-dialog-title" class="text-lg font-semibold text-gray-900">Salida por ticket</h3>
+        <button type="button" (click)="closeTicketDialog()" [disabled]="isChargingScanned()" aria-label="Cerrar"
+          class="text-gray-400 hover:text-gray-600">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+          </svg>
+        </button>
+      </div>
+
+      <img *ngIf="item.image" [src]="item.image" alt="Foto de la placa {{ plateOf(item) }}"
+        class="mx-auto mb-4 max-h-56 max-w-full rounded-lg shadow-md" />
+
+      <p class="text-center"><span class="plate ticket-plate">{{ shownPlate(item) }}</span></p>
+
+      <dl class="mt-4 space-y-2 text-base">
+        <div class="flex items-baseline justify-between gap-4">
+          <dt class="text-gray-600">Ingreso</dt>
+          <dd class="font-medium tabular-nums text-gray-900">{{ item.hora_entrada | date:'dd/MM/yyyy hh:mm a' }}</dd>
+        </div>
+        <div class="flex items-baseline justify-between gap-4">
+          <dt class="text-gray-600">Tiempo</dt>
+          <dd class="font-medium tabular-nums text-gray-900">{{ stay.duration }}</dd>
+        </div>
+        <div class="flex items-baseline justify-between gap-4 border-t border-gray-200 pt-3">
+          <dt class="text-gray-600">Monto</dt>
+          <dd class="text-2xl font-bold tabular-nums text-gray-900">
+            <ng-container *ngIf="abonoOf(item); else ticketAmount">Abonado, sin cobro</ng-container>
+            <ng-template #ticketAmount><span title="Monto estimado"><span class="sr-only">Monto estimado: </span>≈ S/. {{
+                stay.estimate }}</span></ng-template>
+          </dd>
+        </div>
+      </dl>
+
+      <div class="mt-6 grid grid-cols-2 gap-3">
+        <button type="button" (click)="closeTicketDialog()" [disabled]="isChargingScanned()"
+          class="btn-row btn-row-quiet">Cancelar</button>
+        <button *ngIf="abonoOf(item)" type="button" (click)="confirmScannedExit()" [disabled]="chargingId !== null"
+          class="btn-row btn-row-primary">
+          <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
+          <span>{{ isChargingScanned() ? 'Registrando…' : 'Registrar salida' }}</span>
+        </button>
+        <button *ngIf="!abonoOf(item)" type="button" (click)="confirmScannedExit()" [disabled]="chargingId !== null"
+          class="btn-row btn-row-pay">
+          <i class="fa-solid fa-cash-register" aria-hidden="true"></i>
+          <span>{{ isChargingScanned() ? 'Cobrando…' : 'Cobrar e imprimir' }}</span>
         </button>
       </div>
     </div>
